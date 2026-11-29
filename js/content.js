@@ -327,7 +327,7 @@
       'Services:'].concat((l.services || []).map(function (s) { return '- ' + s; })).concat([
       'Ages: ' + (l.ages || ''), 'City: ' + (l.city || ''), 'State: ' + (l.state || ''), 'ZIP: ' + (l.zip || ''), 'Also serves ZIPs: ' + (Array.isArray(l.areas) ? l.areas.join(', ') : (l.areas || '')), 'Website: ' + (l.website || ''),
       'Email: ' + (l.email || ''), 'Phone: ' + (l.phone || ''), 'Notes: ' + (l.notes || ''), '',
-      'I confirm that I am 18 or older, that this is my own business, team or program, and that this information may be published on Plate 450 Diary.']).join('\n');
+      'I confirm that I am 18 years or older, that this is my own business, team or program, and that this information may be published on Plate 450 Diary.']).join('\n');
   }
   function parseRequest(text) {
     var o = { services: [] }, inSvc = false;

@@ -29,7 +29,7 @@
   function setTheme(v) { try { if (v === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, v); } catch (e) { /* private mode: applies until reload */ } applyTheme(); }
   try { window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme); } catch (e) { /* older browsers */ }
   applyTheme();
-  const ext = { views: {}, actions: {}, forms: {}, homeCard: null, onSave: null, aboutCard: null, onRender: null };
+  const ext = { views: {}, actions: {}, forms: {}, banner: null, homeCard: null, onSave: null, aboutCard: null, onRender: null, onGameSaved: null, signedIn: () => false, cloudReady: () => false };
   const KEY = 'dugoutDiary.v1';
   const VERSION = '0.1.0';
   const LEVELS = ['Tee Ball', 'Coach Pitch', 'Minors', 'Majors', 'Intermediate (50/70)', 'Juniors', 'Seniors', 'Travel / Club', 'Middle School', 'High School', 'College', 'Other'];
@@ -72,7 +72,19 @@
   function str(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, max); }
   function cleanId(v) { v = String(v || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32); return v || uid('x'); }
   const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-  const TERMS_V = 5;
+  const TERMS_V = 8;
+  /* What changed in each version, shown on the "Terms updated" screen. Bump TERMS_V only for a meaningful change: every bump
+     makes every existing user (and every account holder) read and agree again. Typo fixes and wording clean-ups do not need a bump. */
+  const TERMS_CHANGES = {
+    7: ['New: a plain-English definition of what we mean by tracking (and what we do measure).',
+        'New: for optional parent accounts, we say we count totals such as how many accounts logged a game recently.',
+        'Clearer: anonymous totals may be shared only in aggregate, never in a way that identifies anyone.',
+        'New: we record the version and date of the Terms each parent or guardian agrees to, and we ask you to agree again when they change.'],
+    8: ['New: a short statement about artificial intelligence. There is none in the diary today, and we would ask you to agree again before adding any.',
+        'New: if you come through a league’s link or QR code and then create a parent account, we note that league’s name on the account, only to count which leagues the diary reaches.',
+        'New: you can save a spreadsheet (CSV) of a player’s games from About, as well as the full backup file.',
+        'Clearer: the About page now explains what we mean by tracking.'],
+  };
   const CONTACT_EMAIL = 'contact@plate450.com';   // shown as "Contact Us" in the footer and on the Terms & Privacy page
   const hasCrypto = !!(window.crypto && window.crypto.subtle && window.crypto.getRandomValues);
   function randBytes(n) { const a = new Uint8Array(n); if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a); else for (let i = 0; i < n; i++) a[i] = Math.floor(Math.random() * 256); return a; }
@@ -115,7 +127,7 @@
   /* ---------- storage ---------- */
   let memoryOnly = false;
 
-  function emptyDb() { return { v: 1, active: null, players: [], terms: null, cons: null, bk: '', bkN: 0, snooze: '' }; }
+  function emptyDb() { return { v: 1, active: null, players: [], terms: null, cons: null, bk: '', bkN: 0, snooze: '', nz: { n: 0, at: '', g: 0 } }; }
 
   // CS and CI only exist for a catcher; clear them for any other position.
   function catcherOnly(f, pos) { if (pos !== 'C') { f.cs = 0; f.ci = 0; } return f; }
@@ -225,6 +237,7 @@
     });
     const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v));
     out.bk = isDay(o.bk) ? String(o.bk) : ''; out.bkN = S.int(o.bkN, 100000); out.snooze = isDay(o.snooze) ? String(o.snooze) : '';
+    { const z = o.nz || {}; out.nz = { n: S.int(z.n, 3), at: isDay(z.at) ? String(z.at) : '', g: S.int(z.g, 100000) }; }
     const t = o.terms && typeof o.terms === 'object' ? o.terms : null;
     if (t && Number(t.v) >= 1 && /^\d{4}-\d{2}-\d{2}$/.test(String(t.at))) out.terms = { v: Math.min(99, Number(t.v)), at: String(t.at) };
     const cn = o.cons && typeof o.cons === 'object' ? o.cons : null;
@@ -258,13 +271,22 @@
   function setDb(next, quiet) {
     if (demo) { demo.pending = { next: next, quiet: quiet }; return; } // online sync that lands during the tour waits until it ends
     const d = sanitizeDb(next);
-    if (!d.terms && db.terms) d.terms = db.terms;
-    if (!d.cons && db.cons) d.cons = db.cons;
+    // An acceptance is never lost or rolled back: keep whichever record is for the newer version.
+    if (db.terms && (!d.terms || db.terms.v > d.terms.v)) d.terms = db.terms;
+    if (db.cons && (!d.cons || db.cons.v > d.cons.v)) d.cons = db.cons;
     if (!d.players.some((x) => x.id === db.active)) d.active = d.players[0] ? d.players[0].id : null; else d.active = db.active;
     db = d; save(quiet); if (!quiet) render();
   }
 
   let db = load();
+  // Agreeing to the Terms in one tab should count in the others, and a stale tab must never write an older agreement over a newer one.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY || !e.newValue || demo) return;
+    try {
+      const o = sanitizeDb(JSON.parse(e.newValue));
+      if (o.terms && (!db.terms || o.terms.v > db.terms.v)) { db.terms = o.terms; if (o.cons && (!db.cons || o.cons.v > db.cons.v)) db.cons = o.cons; render(); }
+    } catch (err) { /* ignore */ }
+  });
   /* ---------- tour examples ----------
      The guided tour can show a real screen filled with sample data when the visitor has none yet. While that is on, nothing is saved
      (save() returns early), online sync cannot read the sample (getDb returns the real diary) and the few extra storage keys the screens
@@ -289,7 +311,7 @@
     sandboxOn(seed);
     if (sample) {
       const d = sanitizeDb(sample);
-      d.terms = demo.real.terms; d.cons = demo.real.cons; d.bk = demo.real.bk; d.bkN = demo.real.bkN; d.snooze = demo.real.snooze;
+      d.terms = demo.real.terms; d.cons = demo.real.cons; d.bk = demo.real.bk; d.bkN = demo.real.bkN; d.snooze = demo.real.snooze; d.nz = demo.real.nz;
       db = d;
     }
     document.documentElement.classList.add('demo');
@@ -313,6 +335,10 @@
   }
   function isUnlocked(p) { return !p.lock || !!ui.unlocked[p.id]; }
   function termsOk() { return !!(db.terms && db.terms.v >= TERMS_V); }
+  // 'ok' = agreed to the current version; 'stale' = has a diary (or an older agreement) but has not agreed to this version; 'none' = brand new.
+  function termsState() { return termsOk() ? 'ok' : (db.terms || db.players.length ? 'stale' : 'none'); }
+  // Anyone who already has a diary must agree to the current Terms before going on. New visitors agree when they make their first card.
+  function termsGateNeeded() { return !demo && db.players.length > 0 && !termsOk(); }
   function tryPin(p, pin) {
     const l = p.lock, now = Date.now();
     if (l.until > now) return Promise.resolve({ ok: false, wait: Math.ceil((l.until - now) / 1000), left: 0 });
@@ -346,14 +372,24 @@
       navigator.storage.persisted().then((was) => (was ? true : navigator.storage.persist())).then((ok) => { ui.persist = !!ok; }, () => {});
     } catch (e) { /* ignore */ }
   }
+  /* The "keep your stats safe" card. It offers an online parent account first and a backup file second, shows after the 3rd saved
+     game, comes back after about two weeks or 10 more games, appears at most 3 times, and never appears once an account exists. */
+  function nudgeNext() { const z = db.nz || {}; return { n: Math.min(3, (z.n || 0) + 1), at: today(), g: totalGames() }; }
+  function nudgeDue() {
+    const n = totalGames(); if (n < 3) return false;
+    const z = db.nz || { n: 0, at: '', g: 0 };
+    if (z.n >= 3) return false;
+    if (!z.n) return true;
+    const days = z.at ? (Date.now() - new Date(z.at + 'T12:00:00').getTime()) / 86400000 : 99;
+    return days >= 14 || n - z.g >= 10;
+  }
   function safeCard() {
-    if (!db.players.length || !totalGames() || (db.snooze && db.snooze >= today())) return '';
-    const due = backupDue();
-    if (!due) return '';
-    const why = due ? (db.bk ? 'Your last backup was ' + backupAgo() + (totalGames() - db.bkN >= 1 ? ', and you have logged ' + plural(totalGames() - db.bkN, 'game') + ' since.' : '.') : 'You have not saved a backup yet.') : 'Your diary lives in this browser.';
-    return '<section class="card safe"><h3>Keep your stats safe</h3><p class="muted">' + why + ' Clearing browser data or switching phones would erase it, so save a copy now. It takes two taps.</p>' +
-      '<div class="row wrap"><button class="btn grow" data-action="export">Export backup</button><button class="btn ghost grow" data-action="snooze-safe">Not now</button></div>' +
-      '</section>';
+    if (!db.players.length || !totalGames() || (ext.signedIn && ext.signedIn()) || !nudgeDue()) return '';
+    const n = totalGames(), online = !!(ext.cloudReady && ext.cloudReady());
+    return '<section class="card safe"><h3>Keep your stats safe</h3><p class="muted">You have logged ' + plural(n, 'game') + '. Your diary lives only in this browser, so clearing browser data or switching phones would erase it. ' +
+      (online ? 'A parent or guardian can save it online for free (email code, no password), or you can save a file.' : 'Save a copy now. It takes two taps.') + '</p>' +
+      '<div class="row wrap">' + (online ? '<button class="btn grow" data-action="nudge-online">Save online (parent account)</button><button class="btn ghost grow" data-action="export">Save a file instead</button>' : '<button class="btn grow" data-action="export">Export backup</button>') + '</div>' +
+      '<div class="row" style="margin-top:6px"><button class="link small" data-action="snooze-safe">Not now</button></div></section>';
   }
   /* Add to Home Screen: a prominent card near the top on phones, until installed or dismissed. */
   const INSTALL_KEY = 'plate450.noinstall';
@@ -594,7 +630,7 @@
 
   /* ---------- chrome (header, tabs, banner) ---------- */
   function renderBanner() {
-    $('#banner').innerHTML = (memoryOnly
+    $('#banner').innerHTML = (ext.banner ? ext.banner() : '') + (memoryOnly
       ? '<div class="notice" role="alert"><b>Heads up:</b> your browser is not letting this page save data (private mode?). Stats will disappear when you close the tab, so use <b>About &rarr; Export backup</b> before leaving.</div>'
       : '');
   }
@@ -639,11 +675,11 @@
       (p ? '' : (hasCrypto ? '<details class="pin-opt"><summary><span>Protect with a PIN (optional)</span><span class="tog" aria-hidden="true"></span></summary><p class="hint">Keeps teammates and siblings out of this diary on a shared device.</p>' +
         '<div class="grid2"><div class="field"><label for="pf-pin">PIN (4 to 8 digits)</label><input id="pf-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></div>' +
         '<div class="field"><label for="pf-pin2">Repeat PIN</label><input id="pf-pin2" name="pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></div></div></details>' : '') +
-        (termsOk() ? '' : '<label class="check agree"><input type="checkbox" name="agree" id="pf-agree"> <span>I agree to the <a href="#terms">Terms &amp; Privacy Notice</a>. Younger players: please read them with a parent or guardian.</span></label>')) +
+        (termsOk() ? '' : '<label class="check agree"><input type="checkbox" name="agree" id="pf-agree"> <span>I agree to the <a href="#terms">Terms &amp; Privacy Notice</a>. Players younger than 18 years: please read them with a parent or guardian.</span></label>')) +
       '<button class="btn block" type="submit">' + (p ? 'Save player card' : 'Create player card') + '</button>' +
-      '<p class="hint">We never ask for birthdays, emails, phone numbers, or photos.</p></form>';
+      '<p class="hint">We never ask for birthdays, phone numbers, or photos.</p></form>';
   }
-  function footer() { return '<p class="footer">&copy; 2026 Plate 450 Diary v' + VERSION + ' &middot; Free for every ballplayer &middot; <a href="#terms">Terms &amp; Privacy</a>' + (CONTACT_EMAIL ? ' &middot; <a href="mailto:' + esc(CONTACT_EMAIL) + '">Contact Us</a>' : '') + '</p>'; }
+  function footer() { return '<p class="footer">&copy; 2026 Plate 450, LLC. All rights reserved. Plate 450 Diary v' + VERSION + ' &middot; Free for every ballplayer &middot; <a href="#terms">Terms &amp; Privacy</a>' + (CONTACT_EMAIL ? ' &middot; <a href="mailto:' + esc(CONTACT_EMAIL) + '">Contact Us</a>' : '') + '</p>'; }
   function emptyState(icon, title, text, btn) {
     return '<div class="card empty"><div class="big" aria-hidden="true">' + icon + '</div><h3>' + esc(title) + '</h3><p>' + esc(text) + '</p>' + (btn || '') + '</div>';
   }
@@ -1021,24 +1057,27 @@
       (p.lock ? '<p><b>PIN is on.</b></p><div class="row wrap"><button class="btn ghost grow" data-action="lock-now">Lock now</button><button class="btn ghost grow" data-action="pin-change">Change PIN</button><button class="btn ghost grow" data-action="pin-remove">Remove PIN</button></div>'
         : (hasCrypto ? '<p><b>No PIN set.</b></p><button class="btn block" data-action="pin-set">Set a PIN</button>' : '<p class="muted">PINs need a secure (https) connection, so they are not available here.</p>')) +
       '<p class="hint">A PIN keeps teammates, siblings, and curious friends out of this diary on a shared device. It does not encrypt the data stored in this browser, and it travels with your backup file.</p></section>' : '';
-    const backup = '<section class="card" data-tour="backup"><h3>Backup &amp; restore</h3><p class="muted">Your stats live only in this browser. Export a backup file now and then, especially before clearing browser data or switching phones.</p>' +
+    const backup = '<section class="card" data-tour="backup"><h3>Backup &amp; restore</h3><p class="muted">' + (ext.signedIn && ext.signedIn() ? 'Your stats are on this device and also saved online in your parent account. A backup file is still a good extra copy.' : 'Your stats live only in this browser. Export a backup file now and then, especially before clearing browser data or switching phones.') + '</p>' +
       (db.players.length ? '<p><b>Last backup:</b> ' + esc(backupAgo()) + (backupDue() ? ' <span style="color:var(--gold)">&middot; time for a new one</span>' : '') + '</p>' : '') +
       (ui.persist ? '<p class="hint">Browser storage protection is on, so your browser is less likely to clear this data on its own.</p>' : '') +
       '<div class="row wrap"><button class="btn grow" data-action="export">Export backup</button><button class="btn ghost grow" data-action="import">Import backup</button></div>' +
+      (p && p.games.length ? '<button class="btn ghost block" data-action="export-csv" style="margin-top:8px">Export ' + esc(p.name) + '’s games (spreadsheet)</button>' : '') +
+      '<p class="hint">The backup file is plain text (JSON) that can be read in any text editor and imported back here. The spreadsheet (CSV) opens in Excel, Numbers or Google Sheets.</p>' +
       '<input type="file" id="import-file" accept="application/json,.json" hidden></section>';
     const danger = (p ? '<button class="btn danger block" data-action="reset-player" style="margin-bottom:10px">Delete ' + esc(p.name) + '’s data</button>' : '') +
       (db.players.length ? '<button class="btn danger block" data-action="reset-all">Erase everything on this device</button>' : '');
     return '<section class="card hero"><p class="eyebrow">About</p><h2>A free diary for every ballplayer</h2>' +
       '<p class="muted">Plate 450 Diary helps players and parents keep a lasting record of batting, pitching and fielding across every season, from the first tee ball swing and beyond. It is free, with no paywall and no ads.</p></section>' +
       '<section class="card"><div class="row between"><div><b>Guided tour</b><br><span class="muted small">A quick walk through the app, one step at a time</span></div><button class="btn small" data-action="tour-start">Replay the tour</button></div></section>' +
-      '<section class="card"><h3>Your privacy</h3><p><b>What is stored:</b> a name or nickname, a city and state or ZIP code, the stats you enter, a random Player ID, and (if you choose) a PIN. All of it stays on your device. By default nothing leaves your device. If a parent or guardian chooses to sign in, the diary is also saved online under their email so it can follow them across devices.</p>' +
+      '<section class="card"><h3>Your privacy</h3><p><b>What is stored:</b> a name or nickname, a city and state or ZIP code, the stats you enter, a random Player ID, and (if you choose) a PIN. All of it stays on your device. By default nothing leaves your device, except anonymous counts (such as that the app was opened or a game was saved) that carry no name, ID or stats. If a parent or guardian chooses to sign in, the diary is also saved online under their email so it can follow them across devices.</p>' +
+      '<p><b>What we mean by tracking.</b> We do not track individual players: no profiles, no following you across other sites or apps, no advertising or analytics cookies or third-party trackers, nothing sold or shared for advertising, and no link between anonymous counts and a name, device or account. We do count anonymous totals, such as how many times the app was opened or a game was saved, so we can see where the diary is used and improve it. The full definition is in the <a href="#terms">Terms &amp; Privacy Notice</a>.</p>' +
       '<p><b>What we never ask for:</b> birthdates, phone numbers, photos, passwords, or payment info. An email address is asked for only if a parent or guardian turns on online saving.</p>' +
-      '<p class="muted small">Clearing your browser data erases it, so keep a backup. Read the full <a href="#terms">Terms &amp; Privacy Notice</a>.</p></section>' +
+      '<p class="muted small">Clearing your browser data erases it, so keep a backup. Read the full <a href="#terms">Terms &amp; Privacy Notice</a>.' + (db.terms ? ' You agreed to version ' + db.terms.v + ' on ' + esc(db.terms.at) + '.' : '') + '</p></section>' +
       '<section class="card"><h3>Coaches, trainers &amp; teams</h3><p class="muted">Find a trainer, clinic or travel ball team, or request a listing (listings are reviewed and approved first).</p><div class="row wrap dir-btns"><a class="btn grow" href="#learn/directory">Browse directory</a><a class="btn ghost grow" href="#find-list">Request a listing</a></div></section>' +
 
       '<section class="card"><h3>Print sheets</h3><p class="muted">Take a paper game sheet or season grid to the field, then enter the numbers later.</p><a class="btn block" href="#print">Open printable sheets</a></section>' +
       edit + sec + (ext.aboutCard ? ext.aboutCard(p) : '') + backup + (danger ? '<section class="card"><h3>Reset</h3>' + danger + '</section>' : '') +
-      '<section class="card"><h3>The fine print</h3><p class="muted small">Plate 450 Diary is made by Plate 450, an independent project. It is not affiliated with or endorsed by Little League International, GameChanger, Sports Connect, or any league. Stats are self-reported by families and are not official records. Accessibility: large tap targets, keyboard navigation, and screen reader labels are built in; tell us if something is hard to use.</p></section>' + footer();
+      '<section class="card"><h3>The fine print</h3><p class="muted small">Plate 450 Diary is owned and operated by Plate 450, LLC, a California limited liability company. Plate 450 and Plate 450 Diary are trademarks of Plate 450, LLC. It is an independent project. It is not affiliated with or endorsed by Little League International, GameChanger, Sports Connect, or any league. Stats are self-reported by families and are not official records. Accessibility: large tap targets, keyboard navigation, and screen reader labels are built in; tell us if something is hard to use.</p></section>' + footer();
   }
 
   function viewCard(c) {
@@ -1205,69 +1244,91 @@
   }
 
   function viewTerms() {
-    const mail = CONTACT_EMAIL ? '<a href="mailto:' + esc(CONTACT_EMAIL) + '">Contact Us</a>' : 'the contact details on the site where you found this app';
+    const em = esc(CONTACT_EMAIL);
+    const mail = CONTACT_EMAIL ? '<a href="mailto:' + em + '">' + em + '</a>' : 'the contact details on the site where you found this app';
     const row = (a, b, c) => '<tr><td data-label="Who">' + a + '</td><td data-label="Why">' + b + '</td><td data-label="What they receive">' + c + '</td></tr>';
     return '<section class="card hero"><p class="eyebrow">Version ' + TERMS_V + ' &middot; In plain English</p><h2>Terms &amp; Privacy</h2>' +
-      '<p class="muted">Plate 450 Diary is a free stat diary from Plate 450 for baseball and softball players of all ages, with their families and coaches. There are no ads, no purchases, no chat, no public profiles, and no tracking. It is built to be suitable for everyone, including our youngest ballplayers.</p></section>' +
+      '<p class="muted">Plate 450 Diary is a free stat diary from Plate 450 for baseball and softball players of all ages, with their families and coaches. There are no ads, no purchases, no chat, no public profiles, and no tracking of individual players. It is built to be suitable for everyone, including our youngest ballplayers.</p></section>' +
 
       '<section class="card terms"><h3>Privacy notice</h3>' +
-      '<p><b>The short version:</b> every feature works with no account, and by default everything you enter stays in your own browser, where we cannot see it. If a parent or guardian chooses to sign in with their email, the diary is also saved on our online service so it can follow the family across devices. We do not sell your information, show ads, or use trackers.</p>' +
+      '<p><b>The short version:</b> every feature works with no account, and by default everything you enter stays in your own browser, where we cannot see it. The only thing the app sends us without an account is anonymous counts, such as that the app was opened or a game was saved, never names, stats or any ID. If a parent or guardian chooses to sign in with their email, the diary is also saved on our online service so it can follow the family across devices. We do not sell your information, show ads, or use trackers.</p>' +
+      '<div style="border-left:4px solid var(--gold);padding:8px 12px;margin:12px 0"><p><b>What we mean by tracking.</b> We do not track individual players. That means we do not build a profile of a person, follow anyone across other sites or apps, use advertising or analytics cookies or third-party trackers, sell or share personal information for advertising, or link anonymous usage counts to a name, device or account.</p>' +
+      '<p>We do measure two things: anonymous counts (a visit, a saved game, an optional source label, and a city, state or ZIP if one was typed), and, for optional parent accounts, totals such as how many accounts logged a game recently and which leagues’ links brought them. We use these only to understand overall use and improve the platform and player experience. We may share them only as aggregated totals that identify no one, as described in section 3. Additional details are in sections 2 and 4.</p></div>' +
       '<p class="muted small">This summary is for orientation. The sections below are the operative terms.</p>' +
 
-      '<h4>1. Who we are and where this applies</h4><p>Plate 450 Diary is made by Plate 450 (&ldquo;we&rdquo;, &ldquo;us&rdquo;), the business responsible for the information described here. It is offered to families in the United States and is not written as a privacy notice under the laws of any other country. You can reach a person about anything on this page through ' + mail + '.</p>' +
+      '<h4>1. Who we are and where this applies</h4><p>Plate 450 Diary is made by Plate 450, LLC, a California limited liability company (Plate 450, we, us), the business responsible for the information described here. It is offered to families in the United States and is not written as a privacy notice under the laws of any other country. You can reach a person about anything on this page at ' + mail + '.</p>' +
 
       '<h4>2. What we collect</h4>' +
-      '<p><b>On your device only (the default).</b></p><ul><li>A name or nickname, and an optional city and state or ZIP code</li><li>The games and stats you enter, your goals, Game IQ progress, and the review notes you write about each game</li><li>Optional extras you choose: a jersey number, favorite position, team color, and the name of a favorite pro player (&ldquo;My Idol&rdquo;, not affiliated with or endorsed by any league, team or player)</li><li>A random Player ID made on your device</li><li>If you choose one, a scrambled (hashed) PIN and recovery code</li></ul>' +
-      '<p><b>Only if a parent or guardian signs in.</b> Their email address, the date and version of the Terms they agreed to, and an online copy of the diary described above (including any PIN hash). Sign-in uses a one-time code sent to that email, so there is no password.</p>' +
-      '<p><b>Only if an adult sends a directory listing request.</b> The business details typed into the request form: the name of the business, program or team, a description, services, ages, city, state and ZIP codes, website, business email and phone, and notes. These are sent to our listing inbox when the Send button is tapped. They are meant to be published if we approve them, so please do not include anything private. Never include player names or any child&rsquo;s details.</p>' +
+      '<p><b>On your device only (the default).</b></p><ul><li>A name or nickname, and an optional city and state or ZIP code</li><li>The games and stats you enter, your goals, Game IQ progress, and the review notes you write about each game</li><li>Optional extras you choose: a jersey number, favorite position, team color, and the name of a favorite pro player (“My Idol”, not affiliated with or endorsed by any league, team or player)</li><li>A random Player ID made on your device</li><li>If you choose one, a scrambled (hashed) PIN and recovery code</li></ul>' +
+      '<p><b>Anonymous usage counts, with or without an account.</b> So we can see how the diary is used and where to focus our outreach, the app sends small anonymous counts:</p><ul><li>That the app was opened (at most once a day on a device), and that a game was saved (a count only, never the game’s contents or stats)</li><li>A label showing which link or QR code brought the visit (for example, a league’s flyer)</li><li>The city, state and ZIP code, only if someone typed them on a player card</li></ul>' +
+      '<p>These counts are never sent with a name, nickname, Player ID, team, jersey number, stats, device identifier or email address, and we do not store an IP address with them. We keep the individual counts for 12 months, then delete them. Totals that cannot be traced to a person may be kept longer. A place such as a city or ZIP code appears in any report we share outside Plate 450 only when at least five counts are behind it; otherwise it is combined into the state or “unknown”.</p>' +
+      '<p><b>Only if a parent or guardian signs in.</b> Their email address, the date and version of the Terms they agreed to, and an online copy of the diary described above (including any PIN hash). Sign-in uses a one-time code sent to that email, so there is no password. We also keep a record of each version of the Terms the parent or guardian agrees to, with the date. To understand overall use we count totals from accounts, such as how many accounts logged a game in the last 30 days; we use the saved game dates only to produce those totals and not to profile a person, and we never join them to the anonymous counts above. If you came through a league’s link or QR code, we also note that link’s label (usually a league’s name) on the new account, only to count how many accounts each league brings. We never show it for a single family, and it is deleted with the account.</p>' +
+      '<p><b>Only if an adult sends a directory listing request.</b> The business details typed into the request form: the name of the business, program or team, a description, services, ages, city, state and ZIP codes, website, business email and phone, and notes. These are sent to our listing inbox when the Send button is tapped. They are meant to be published if we approve them, so please do not include anything private. Never include player names or any child’s details.</p>' +
       '<p><b>Technical data.</b> Like any website, the services that deliver the pages and run the online account (see section 5) may record technical details such as an IP address when a request is made. We do not use those logs to identify or follow anyone.</p>' +
-      '<p><b>Never collected:</b> birthdates or ages; phone numbers or home addresses; photos, video, microphone or camera access; precise location (GPS); payment information; advertising or analytics data, cookies, or third-party trackers, fonts or scripts. We do not ask for health or injury details, so please do not type them into notes.</p>' +
+      '<p><b>Never collected:</b> birthdates or ages; phone numbers or home addresses (other than a business’s listing details); photos, video, microphone or camera access; precise location (GPS); payment information; advertising data, cookies, third-party trackers, fonts or scripts; or any tool that follows a person across sites or apps. The only measurement we do is the anonymous counts described above. We do not ask for health or injury details, so please do not type them into notes.</p>' +
 
-      '<h4>3. What we do not do</h4><ul><li>We do not sell or rent personal information, or share it for advertising.</li><li>We do not show ads or send data to ad networks.</li><li>We do not track you across other sites or apps.</li><li>We do not use diary content to train machine-learning models.</li><li>We do not use information in ways materially different from the purposes below without telling you first and, where the law requires it, getting consent.</li></ul>' +
+      '<h4>3. What we do not do</h4><p>We do not sell or rent personal information, or share it for advertising. We do not show ads or send data to ad networks. We do not track you across other sites or apps. We do not use diary content to train machine-learning models. We do not use information in ways materially different from the purposes below without telling you first and, where the law requires it, getting consent.</p>' +
+      '<p>We may publish or share aggregated totals that identify no one, such as how many players use the diary in a state. They never include names, Player IDs, email addresses or anything that identifies a person, and we do not try to re-identify them.</p>' +
 
-      '<h4>4. How we use information</h4><ul><li>To run the diary, draw your trends and plans, and let you print or share what you choose.</li><li>To save and restore a diary across devices, if a parent or guardian signs in.</li><li>To compare stats in Match Up. When you choose to share an invite, the link, image or QR code holds only your name (if you leave Show my name on), the stretch of games and the stats you picked. Nothing is uploaded, and we cannot see who opens it. Friends you save from an invite stay on your device (up to 10), and the other player\u2019s numbers are never sent anywhere.</li><li>To answer messages sent to us, keep the service secure, fix faults and prevent abuse.</li><li>To meet legal obligations.</li></ul>' +
+      '<h4>4. How we use information</h4><ul><li>To run the diary, draw your trends and plans, and let you print or share what you choose.</li><li>To save and restore a diary across devices, if a parent or guardian signs in.</li><li>To compare stats in Match Up. When you choose to share an invite, the link, image or QR code holds only your name (if you leave Show my name on), the stretch of games and the stats you picked. Nothing is uploaded, and we cannot see who opens it. Friends you save from an invite stay on your device (up to 10), and the other player’s numbers are never sent anywhere.</li><li>To understand overall use of the diary, including where families find it, and to improve the platform and player experience, using the anonymous counts in section 2 and, for accounts, totals such as how many accounts logged a game recently and which leagues’ links brought them.</li><li>To remind you, inside the app and on your device, to back up your diary. These reminders send nothing to us.</li><li>To answer messages sent to us, keep the service secure, fix faults and prevent abuse.</li><li>To meet legal obligations.</li></ul>' +
 
       '<h4>5. Who else handles information</h4><p>Only service providers that run the site for us, and only for that purpose:</p>' +
       '<table class="ptable"><thead><tr><th>Who</th><th>Why</th><th>What they receive</th></tr></thead><tbody>' +
       row('GitHub Pages', 'Delivers the web pages', 'Ordinary request details (such as IP address). It does not receive your diary.') +
-      row('Supabase', 'Online accounts and storage (only if a parent signs in), and a small function that passes listing requests to our inbox', 'The parent’s email and the online copy of the diary. For a listing request: the request text, plus a one-way scrambled version of the sender’s IP address kept for up to two days to limit how many requests one person can send.') +
+      row('Supabase', 'Online accounts and storage (only if a parent signs in), a small function that passes listing requests to our inbox, and a small function that receives the anonymous usage counts', 'The parent’s email and the online copy of the diary. For a listing request: the request text, plus a one-way scrambled version of the sender’s IP address kept for up to two days to limit how many requests one person can send. For usage counts: the counts described in section 2, with no IP address stored.') +
       row('Cloudflare Turnstile', 'Checks that a sign-in or listing request comes from a person and not a robot (only when a parent signs in or an adult sends a listing request)', 'Ordinary request details (such as IP address) and a browser check. No diary or account information.') +
       row('Email delivery service (Resend)', 'Sends the one-time approval code, and delivers listing requests to our listing inbox', 'The parent’s email address and the code message. For a listing request: the business details typed into the form, including the business email and phone.') +
       row('Our email provider', 'Replying to messages sent to Contact Us', 'Your email address and what you write.') +
       row('Domain registrar', 'Holds the plate450.com name', 'No diary or account information.') + '</tbody></table>' +
-      '<p>We may also disclose information if the law requires it, to protect the safety of users, or in a merger or sale of the business, in which case we will give notice before it becomes subject to a different policy.</p>' +
+      '<p>We may also disclose information if the law requires it, to protect the safety of users, or in a merger, acquisition, financing or sale of the business or its assets, in which case the information may be transferred and we will give notice before it becomes subject to a different policy.</p>' +
 
-      '<h4>6. How long we keep it</h4><ul><li><b>On your device:</b> until you erase it or clear your browser data. That is in your hands.</li><li><b>Online copy and account:</b> until a parent or guardian deletes the account. Residual copies may remain in provider backups for a short time afterward.</li><li><b>Messages to us:</b> only as long as needed to help, then deleted.</li><li><b>Listing requests:</b> kept in our listing inbox only as long as needed to review them and keep a listing accurate, then deleted.</li><li><b>Provider server logs:</b> kept briefly by those providers under their own policies.</li></ul>' +
+      '<h4>6. How long we keep it</h4><ul><li><b>On your device:</b> until you erase it or clear your browser data. That is in your hands.</li><li><b>Online copy and account:</b> until a parent or guardian deletes the account. If an account is not used for 24 months, we will email the parent or guardian, and delete the account and its online copy 30 days later unless they sign in. Residual copies may remain in provider backups for a short time afterward.</li><li><b>Record of Terms you agreed to:</b> on your device until you erase it; for an account, with the account, and deleted when the account is deleted.</li><li><b>Anonymous usage counts:</b> individual counts for 12 months, then deleted. Totals that cannot be traced to a person may be kept longer.</li><li><b>Messages to us:</b> only as long as needed to help, then deleted.</li><li><b>Listing requests:</b> kept in our listing inbox only as long as needed to review them and keep a listing accurate, then deleted.</li><li><b>Provider server logs:</b> kept briefly by those providers under their own policies.</li></ul>' +
 
-      '<h4>7. Your choices and rights</h4><p>Wherever you live in the United States, you (or, for a child, the parent or guardian) can:</p><ul><li>Use the app with no account at all. This is the most private option and no feature is withheld for choosing it.</li><li>See, correct or delete any game or goal directly in the app, and export or back up everything from About.</li><li>Delete the online account and copy from About &rarr; Delete my online account. This is immediate and cannot be undone. The diary on the device stays unless you also erase it.</li><li>Ask us, through ' + mail + ', what we hold about you, for a correction or deletion, or for a copy in a portable format. We confirm the request comes from the account email, respond within 45 days, and never charge for it. If we decline, you can appeal by replying, and you can contact your state Attorney General.</li></ul>' +
+      '<h4>7. Your choices and rights</h4><p>Wherever you live in the United States, you (or, for a child, the parent or guardian) can:</p><ul><li>Use the app with no account at all. This is the most private option and no feature is withheld for choosing it.</li><li>See, correct or delete any game or goal directly in the app, and export a full backup file, or a spreadsheet (CSV) of a player’s games, from About.</li><li>Delete the online account and copy from About, Delete my online account. This is immediate and cannot be undone. The diary on the device stays unless you also erase it.</li><li>Ask us at ' + mail + ' what we hold about you, for a correction or deletion, or for a copy in a portable format. We confirm the request comes from the account email, respond within 45 days, and never charge for it. If we decline, you can appeal by replying, and you can contact your state Attorney General.</li></ul>' +
       '<p>Several states, including California, Virginia, Colorado, Connecticut, Utah, Texas, Oregon and Montana, give residents extra privacy rights. We offer the rights above to every US resident. Because we do not sell or share information for advertising, there is nothing to opt out of.</p>' +
+      '<p>The anonymous counts in section 2 cannot be linked to a person, so we cannot look up, correct or delete the counts of one person. Because they are anonymous, they are not tied to your account.</p>' +
 
       '<h4>8. Children</h4>' +
-      '<p><b>The short version:</b> a child can use Plate 450 Diary fully with no account, and then we receive nothing. An online account has to be held by a parent or guardian.</p>' +
-      '<ul><li><b>No account, no collection.</b> Used without signing in, everything a child enters stays in their own browser and is never sent to us.</li><li><b>Accounts are for parents and guardians (18 or older).</b> A player under 13 must never create an account or enter their own email. The app asks who is setting it up before offering sign-in, and an approval code goes to the parent or guardian’s email. The only account information stored is that email address. We cannot confirm who owns an inbox, so please use your own email and do not give the code to a child unless you have approved the account.</li><li><b>One account, every player.</b> A parent or guardian’s account holds all of the family’s players. They can review, correct, export or delete everything at any time.</li><li><b>No contact with strangers.</b> There is no chat, comments, public profiles or messaging.</li><li><b>If a child signed up without permission,</b> we will delete the account and its data. If you think this happened, ' + mail + ' and we will act promptly.</li><li><b>Other people in a diary.</b> Opponent and team names are free text. Please use first names or initials only and never add other people’s contact details or personal information.</li><li><b>Sharing is the family’s choice.</b> A share card or link contains only what is shown on the card (never the Player ID), and anyone with the link can see it. Please think before posting publicly.</li></ul>' +
+      '<p><b>The short version:</b> a child can use Plate 450 Diary fully with no account. Then the only thing we receive is the anonymous counts described in section 2, which carry no name, ID or stats. An online account has to be held by a parent or guardian.</p>' +
+      '<ul><li><b>No account, almost no collection.</b> Used without signing in, everything a child enters stays in their own browser and is never sent to us. The only exception is the anonymous counts in section 2, which are never linked to a child.</li><li><b>Accounts are for parents and guardians (18 years or older).</b> A player under 13 must never create an account or enter their own email. The app asks who is setting it up before offering sign-in, and an approval code goes to the parent or guardian’s email. The only account information stored is that email address. We cannot confirm who owns an inbox, so please use your own email and do not give the code to a child unless you have approved the account. By creating an account, you confirm that you are the parent or legal guardian of every player in it.</li><li><b>One account, every player.</b> A parent or guardian’s account holds all of the family’s players. They can review, correct, export or delete everything at any time.</li><li><b>No contact with strangers.</b> There is no chat, comments, public profiles or messaging.</li><li>If a child signed up without permission, we will delete the account and its data. If you think this happened, email ' + mail + ' and we will act promptly.</li><li><b>Other people in a diary.</b> Opponent and team names are free text. Please use first names or initials only and never add other people’s contact details or personal information.</li><li><b>Sharing is the family’s choice.</b> A share card or link contains only what is shown on the card (never the Player ID), and anyone with the link can see it. Please think before posting publicly.</li></ul>' +
 
-      '<h4>9. Security</h4><p>Traffic between the app and the online service uses HTTPS, and each online diary can be read only by its own account. We are straight about the limits: the online copy is not end-to-end encrypted and we can technically access it, a PIN is a privacy lock and not encryption, and no system is perfectly secure. The most protective choice is using the app without an account. Write down your recovery code, because we cannot reset a PIN for you.</p>' +
+      '<h4>9. Security</h4><p>Traffic between the app and the online service uses HTTPS, and each online diary can be read only by its own account. We are straight about the limits: the online copy is not end-to-end encrypted and we can technically access it, a PIN is a privacy lock and not encryption, and no system is perfectly secure. Technology is unpredictable, and despite our best efforts, data can be lost, damaged or exposed. The most protective choice is using the app without an account. Write down your recovery code, because we cannot reset a PIN for you.</p>' +
 
       '<h4>10. Directory of trainers, coaches and teams</h4><p>The Learn section includes a directory of trainers, coaches, clinics, facilities and travel ball teams. Listings are added by hand at the request of the businesses and teams themselves and contain business contact details only, never player information. We do not run background checks, verify credentials or results, or endorse anyone listed, and we are not part of any agreement between you and a listing. Do your own research, meet in public or with other families, and never let a child arrange anything alone: a parent or guardian should always make the contact. Links go to outside websites with their own rules and privacy practices.</p>' +
-      '<p>Adults who run a business, program or team can ask to be listed. If you tap Send on the request form, the business details you typed (including your business email and phone) are emailed to our listing inbox so we can review them by hand; if you use Email it or Copy text instead, they go only where you send them. Nothing is published until we approve it, and you can ask us to change or remove a listing at any time by writing to us.</p>' +
+      '<p>Adults who run a business, program or team can ask to be listed. If you tap Send on the request form, the business details you typed (including your business email and phone) are emailed to our listing inbox so we can review them by hand; if you use Email it or Copy text instead, they go only where you send them. Nothing is published until we approve it, and you can ask us to change or remove a listing at any time by writing to us. The Terms of use below set out what a business confirms when it submits a listing.</p>' +
 
-      '<h4>11. Changes and contact</h4><p>If this notice changes in a meaningful way, the version number above changes, and you will be asked to agree again. For a change that affects information already collected from a child, we will ask the parent or guardian first. Questions, requests and everything else: ' + mail + '.</p></section>' +
+      '<h4>11. Artificial intelligence (AI)</h4><p>There is no artificial intelligence in Plate 450 Diary today. The trends, plans, game reviews and Game IQ come from fixed rules we wrote, not from an AI model, and nothing in your diary is sent to an AI service. We may use AI tools to look at overall anonymous totals, such as how many games were saved last month, to understand how the diary is used. Those totals contain no player or parent details. If we ever add a feature that uses AI with your information, we will update these Terms first, ask a parent or guardian to agree again, tell you which provider is used and what it would receive, and explain that provider’s privacy practices. We do not use diary content to train machine-learning models.</p>' +
+
+      '<h4>12. Changes and contact</h4><p>If this notice changes in a meaningful way, the version number above changes. Before you can keep using the diary you will see a screen that lists what changed and asks a parent or guardian to agree again, and we will email account holders. If you do not agree, you can save a backup and erase your data, and delete your online account, from that screen; while you have not agreed, the app sends us nothing. For a change that affects information already collected from a child, we will ask the parent or guardian first. Questions, requests and everything else: ' + mail + '.</p></section>' +
 
       '<section class="card terms"><h3>Terms of use</h3>' +
-      '<ol><li><b>What this is.</b> Plate 450 Diary is a free tool provided by Plate 450 for keeping your own baseball or softball stats. By using it you agree to these terms and to the privacy notice above. If you do not agree, please do not use it.</li>' +
+      '<ol><li><b>What this is.</b> Plate 450 Diary is a free tool provided by Plate 450, LLC, a California limited liability company (Plate 450), for keeping your own baseball or softball stats. By using it you agree to these terms and to the privacy notice above. If you do not agree, please do not use it.</li>' +
       '<li><b>Where it is offered.</b> The service is offered to families in the United States. We make no promise that it is suitable or available elsewhere.</li>' +
-      '<li><b>Families first.</b> The app has no age limit, but younger players should set it up and use it with a parent or guardian, who is responsible for what is entered and shared. An online account may be created only by a parent or guardian aged 18 or older. By creating one, that adult accepts these terms for the family and takes responsibility for the account.</li>' +
+      '<li><b>Families first.</b> The app has no age limit, but players younger than 18 years should set it up and use it with a parent or guardian, who is responsible for what is entered and shared. An online account may be created only by a parent or guardian aged 18 years or older. By creating one, that adult accepts these terms for the family, takes responsibility for the account, and confirms that they are the parent or legal guardian of every player in it.</li>' +
+      '<li><b>Your account.</b> You are responsible for activity under your account and for keeping your email account secure. Do not share one-time codes or recovery codes, and do not let anyone else use your account. Tell us at ' + mail + ' if you think someone has used it without permission. We are not responsible for losses that happen because an account was not kept secure.</li>' +
       '<li><b>Your content.</b> You own everything you enter. We claim no ownership. If you sign in, you give us a limited permission to store, copy and display it only to run the service for you, and that permission ends when you delete it or your account. You are responsible for having the right to what you add.</li>' +
-      '<li><b>Your data, your job.</b> Unless a parent or guardian signs in to save online, your stats live in your browser. Clearing browser data, switching phones, or private browsing can erase them. Please export backups. Online saving is a convenience, not a guaranteed archive, and we cannot promise to recover lost data.</li>' +
-      '<li><b>Be kind and be careful.</b> Enter only information about yourself or your own child. Do not enter other people’s private details. Use a first name or nickname. Do not use the app to harass anyone, break the law, try to reach someone else’s account, scrape the site, or disrupt or copy it.</li>' +
-      '<li><b>Not medical, training or coaching advice.</b> Plate 450 Diary is an informational diary and learning tool. Game IQ, trivia, the Learn section and the improvement plan are general educational material, not advice for any one person, and they do not replace a coach, trainer, doctor or physical therapist. If you feel pain, stop and talk to a qualified professional. You take responsibility for decisions you make using the app, and for the risks of playing sports.</li>' +
+      '<li><b>Feedback and quotes.</b> If you send us ideas or feedback, we may use them freely without paying you or crediting you. We will not use your name, your child’s name or a quote from you in our marketing without your written permission.</li>' +
+      '<li><b>Our property.</b> Plate 450, LLC owns the Plate 450 Diary service, including its code, design, text, graphics, content and the names and logos “Plate 450” and “Plate 450 Diary”, which are trademarks of Plate 450, LLC (apart from your content and third parties’ content). We give you a limited, personal, revocable permission to use the service for its intended purpose. Do not copy, resell, reverse engineer or build a competing service from it; do not use our names or logos without written permission.</li>' +
+      '<li><b>Anonymous counts and aggregate data.</b> We may create and use anonymous, aggregated totals from the use of the service, as described in the privacy notice, to understand and improve the service, and we may share those totals only in a form that identifies no one. This data does not identify you or your child.</li>' +
+      '<li><b>Your data, your job.</b> Unless a parent or guardian signs in to save online, your stats live in your browser. Clearing browser data, switching phones, or private browsing can erase them. The app may remind you to back up, and you can export a backup file from About. Please export backups. Online saving is a convenience, not a guaranteed archive. Technology is unpredictable and, despite our best efforts, data can be lost, and we cannot promise to recover lost data.</li>' +
+      '<li><b>Be kind and be careful.</b> Enter only information about yourself or your own child. Do not enter other people’s private details. Use a first name or nickname. Do not use the app to harass anyone, break the law, try to reach someone else’s account, or disrupt or copy it. Do not scrape the site or use automated tools to access it except through the app itself; probe or test its security; or get around its safeguards, such as the bot check or request limits.</li>' +
+      '<li><b>Not medical, training or coaching advice.</b> Plate 450 Diary is an informational diary and learning tool. Game IQ, trivia, the Learn section and the improvement plan are general educational material, not advice for any one person, and they do not replace a coach, trainer, doctor or physical therapist. If you feel pain, stop and talk to a qualified professional.</li>' +
+      '<li><b>Risks of sports.</b> Baseball and softball carry a risk of injury. You, and a parent or guardian for a child, accept those risks and are responsible for decisions you make using the app. To the extent the law allows, you release Plate 450 from claims arising from playing sports or from relying on the app’s educational material.</li>' +
       '<li><b>Listings are not endorsements.</b> The directory is a convenience. We do not vet, rank or guarantee the people and teams in it, and you deal with them at your own risk. Listings are for adults to read, and parents or guardians make all contact on behalf of children.</li>' +
+      '<li><b>Listing submissions.</b> If you ask to be listed, you confirm that (a) you are authorized to submit the information for your business, program or team, (b) it is accurate and does not include any player’s or child’s information, and (c) you have the right to give it to us. You give us a free, non-exclusive permission to publish, edit, shorten and remove the listing, and to link to your website. We may decline or remove a listing at any time. Listings are free unless we agree otherwise in writing, including any “Featured” placement. You will defend and reimburse us for claims, losses and costs (including reasonable legal fees) arising from your listing or your breach of this section.</li>' +
+      '<li><b>Copyright and other complaints.</b> If you believe content on the service infringes your copyright or another right, write to our Copyright Agent at ' + mail + ' with the details the law requires (identification of the work, the material and where it is, your contact details, a good-faith statement and a statement made under penalty of perjury that you are the owner or authorized to act). We may remove material and end the access of people who repeatedly infringe.</li>' +
       '<li><b>Sponsors.</b> Plate 450 may sponsor teams or events. Sponsoring does not mean a team, league or coach endorses, or is part of, Plate 450 or Plate 450 Diary.</li>' +
       '<li><b>Not official.</b> Stats are self-reported and not official league records. Check with your league for official numbers.</li>' +
-      '<li><b>Independent project.</b> Plate 450 Diary is not affiliated with or endorsed by Major League Baseball, USA Baseball, USA Softball, the NCAA, GameChanger, or any other league, governing body, team or app. Their names belong to their owners and appear only for identification.</li>' +
-      '<li><b>Ending things.</b> You can stop using the service at any time and delete your account from About. We may suspend or end access if these terms are seriously broken or the law requires it. We may change or stop parts of the service; for a meaningful change we will tell you.</li>' +
-      '<li><b>As is.</b> The service is provided &ldquo;as is&rdquo; and &ldquo;as available,&rdquo; without promises that it will always work, be error free, or that stats and guidance are accurate. To the fullest extent the law allows, we are not liable for indirect or consequential damages, lost data, or injury arising from using it, and our total responsibility is limited to the amount you paid us, which for a free service is nothing. Nothing here limits liability that the law does not allow to be limited, or takes away rights you have under your state’s consumer-protection laws.</li>' +
-      '<li><b>Changes.</b> We may update these terms. For meaningful changes the version number changes and you will be asked to agree again. Continuing to use the service afterward means you accept the update.</li></ol></section>' +
+      '<li><b>Independent project.</b> Plate 450 Diary is not affiliated with or endorsed by Major League Baseball, the AUSL, USA Baseball, USA Softball, Little League Baseball and Softball, Babe Ruth League, PONY Baseball and Softball, the NCAA, GameChanger, TeamSnap, or any other league, governing body, team or app. Their names belong to their owners and appear only for identification.</li>' +
+      '<li><b>Ending things.</b> You can stop using the service at any time and delete your account from About. We may suspend or end access if these terms are seriously broken or the law requires it, and we may delete an account that has been inactive for 24 months, as described in the privacy notice. We may change or stop parts of the service; for a meaningful change we will tell you. Sections that by their nature should continue after the service ends (including ownership, disclaimers, liability, indemnity and disputes) continue to apply.</li>' +
+      '<li><b>As is.</b> The service is provided “as is” and “as available,” without promises that it will always work, be error free, or that stats and guidance are accurate. To the fullest extent the law allows, we are not liable for indirect or consequential damages, lost data, or injury arising from using it, and our total responsibility is limited to the greater of $100 or the amount you paid us. Nothing here limits liability that the law does not allow to be limited, or takes away rights you have under your state’s consumer-protection laws.</li>' +
+      '<li><b>Time limit.</b> A claim related to the service must be started within one year after it arose, unless the law gives a longer time that cannot be shortened.</li>' +
+      '<li><b>Indemnity.</b> If you use the service in violation of these terms in a way that causes a claim against Plate 450, or you submit a listing (see Listing submissions), you will defend and reimburse us for that claim. This does not apply to ordinary use of the diary by a family.</li>' +
+      '<li><b>Governing law and where disputes go.</b> These terms are governed by the law of California, without regard to its conflict-of-law rules. Before filing a claim, each side will first try to resolve it informally by writing to the other, and wait 30 days. Any claim that is not resolved will be brought in the state or federal courts located in California, and you and we consent to those courts. Either side may use small claims court.</li>' +
+      '<li><b>Changes.</b> We may update these terms. For meaningful changes the version number changes, we email account holders, and the next time the app opens a parent or guardian is asked to read what changed and agree before going on. We keep a record of the version and date you agree to. If you do not agree, stop using the service; you can save a backup and erase your data, and delete your online account, from the screen that asks.</li>' +
+      '<li><b>General.</b> These terms and the privacy notice are the whole agreement between you and Plate 450 about the service. If a part is found unenforceable, the rest still applies. If we do not enforce a part, we do not give it up. You may not transfer your rights under these terms. We may transfer ours, including in a merger, acquisition or sale of the business or its assets. We may give notices by email, by posting in the service, or by the version change described above. These terms are an electronic agreement. If we ever run a contest or giveaway, separate official rules will apply.</li>' +
+      '<li><b>Contact.</b> Plate 450, LLC, ' + mail + '.</li></ol>' +
+      '<p class="muted small">&copy; 2026 Plate 450, LLC. All rights reserved. Plate 450 and Plate 450 Diary are trademarks of Plate 450, LLC.</p></section>' +
       '<button class="btn ghost block" data-action="go" data-to="' + (player() ? 'about' : 'home') + '">Back</button>' + footer();
   }
 
@@ -1314,7 +1375,7 @@
       (byInning ? psFieldByInning() :
         '<div class="ps-row"><div class="ps-f ps-grow"><span>Position (circle)</span><div class="ps-line">' + psOpts(['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF']) + '</div></div>' + psBoxes(PS_FLD.concat(PS_CATCH), 'ps-narrow') + '</div><p class="ps-note">CS and CI are for catchers only. Catcher\u2019s interference also counts as an error (E).</p>') +
       '<h3 class="ps-h">NOTES <small>Best moment? One thing to work on?</small></h3><div class="ps-lines">' + (byInning ? '<div></div><div></div>' : '<div></div><div></div><div></div>') + '</div>' +
-      '<footer class="ps-foot">Plate 450 Diary &middot; enter these later at ' + esc(psSite()) + ' &rarr; Log tab. The boxes are in the same order as the Log screen.</footer></section>';
+      '<footer class="ps-foot">&copy; 2026 Plate 450, LLC &middot; Plate 450 Diary &middot; enter these later at ' + esc(psSite()) + ' &rarr; Log tab. The boxes are in the same order as the Log screen.</footer></section>';
   }
 
   function psGrid(kind, v) {
@@ -1330,7 +1391,7 @@
       '<div class="ps-info four">' + psField('Season', v.season) + psField('Team', v.team) + psField('Level', v.level) + psField('League / notes', '') + '</div>' +
       '<table class="ps-grid"><thead><tr><th>#</th><th class="wd">Date</th><th class="wd">Opponent</th>' + cols.map((c) => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
       '<p class="ps-note">' + legend + '</p>' +
-      '<footer class="ps-foot">Plate 450 Diary &middot; enter each row later at ' + esc(psSite()) + ' &rarr; Log tab, in the same order as the columns.</footer></section>';
+      '<footer class="ps-foot">&copy; 2026 Plate 450, LLC &middot; Plate 450 Diary &middot; enter each row later at ' + esc(psSite()) + ' &rarr; Log tab, in the same order as the columns.</footer></section>';
   }
 
   function viewPrint(p) {
@@ -1380,13 +1441,26 @@
   function currentSub() { const h = (location.hash || '').slice(1); const i = h.indexOf('/'); return i < 0 ? [] : h.slice(i + 1).split('?')[0].split('/').map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } }); }
   function go(name) { if (location.hash === '#' + name) render(); else location.hash = name; }
 
+  function viewTermsGate() {
+    const was = db.terms ? 'Version ' + db.terms.v + (db.terms.at ? ', ' + db.terms.at : '') : 'not recorded';
+    const list = (TERMS_CHANGES[TERMS_V] || []).map((x) => '<li>' + esc(x) + '</li>').join('');
+    return '<section class="card hero"><p class="eyebrow">Version ' + TERMS_V + ' &middot; Please read and agree</p><h2>' + (db.terms ? 'Our Terms &amp; Privacy have changed' : 'Please agree to our Terms &amp; Privacy') + '</h2>' +
+      '<p class="muted">A parent or guardian needs to read these and agree before you keep using Plate 450 Diary. Players younger than 18 years: please read them together. Your stats are untouched.</p></section>' +
+      (list ? '<section class="card"><h3>What changed</h3><ul>' + list + '</ul></section>' : '') +
+      '<section class="card"><p><a href="#terms">Read the full Terms &amp; Privacy</a> (use Back to return here).</p><p class="muted small">Your last agreement on this device: ' + esc(was) + '.</p>' +
+      '<form data-form="terms-accept" novalidate><div class="error" data-errbox hidden role="alert"></div>' +
+      '<label class="check agree"><input type="checkbox" name="agree" id="tg-agree"> <span>I agree to the Terms &amp; Privacy Notice (version ' + TERMS_V + '). I am a parent or guardian, or I read it together with one.</span></label>' +
+      '<button class="btn block" type="submit" style="margin-top:12px">Agree and continue</button></form>' +
+      '<button class="btn ghost block" style="margin-top:10px" data-action="terms-decline">I do not agree</button></section>' + footer();
+  }
   function render() {
     const tab = currentTab(), p = player();
     if (tab !== 'log' && tab !== 'career' && tab !== 'goals') ui.wantTab = '';
     let html = '';
     if (ui.flash) { html += '<div class="notice" role="status">' + esc(ui.flash) + '</div>'; ui.flash = ''; }
     if (ui.undo && p && ui.undo.pid === p.id && Date.now() - ui.undo.t < 60000 && tab !== 'card' && tab !== 'terms') html += '<div class="notice" role="status">Game deleted. <button class="link" data-action="undo-delete">Undo</button></div>';
-    if (tab === 'card') {
+    if (termsGateNeeded() && tab !== 'terms' && tab !== 'card') html += viewTermsGate();
+    else if (tab === 'card') {
       let c = null;
       try { c = sanitizeCard(b64d(location.hash.slice(6))); } catch (e) { c = null; }
       html += c ? viewCard(c) : emptyState('🤔', 'That card link looks broken', 'Ask your friend to share it again, or make your own card.', '<button class="btn" data-action="go" data-to="home">Make my own card</button>');
@@ -1525,6 +1599,7 @@
     save();
     const after = S.badges(p.games).filter((b) => b.earned && before.indexOf(b.id) < 0);
     const wasEdit = !!d.id;
+    if (!wasEdit && ext.onGameSaved) { try { ext.onGameSaved(); } catch (e2) { /* counts never block saving */ } }
     const cheers = wasEdit ? [] : cheersFor(game, priorGames, p.games);
     ui.draft = null;
     ui.logTab = 'bat';
@@ -1575,11 +1650,29 @@
       a.href = url; a.download = 'plate450-diary-backup-' + today() + '.json';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      db.bk = today(); db.bkN = totalGames(); db.snooze = ''; save();
+      db.bk = today(); db.bkN = totalGames(); db.snooze = ''; db.nz = nudgeNext(); save();
       ui.flash = 'Backup file created. Keep it somewhere safe, like email or cloud storage.';
       render();
     } catch (e) {
       openModal('<h3>Copy your backup</h3><p class="muted">Your browser blocked the download. Copy this text into a file ending in .json.</p><textarea class="copybox" readonly>' + esc(json) + '</textarea><div class="actions"><button class="btn" data-action="modal-close">Done</button></div>');
+    }
+  }
+
+
+  function exportCsv() {
+    const p = player(); if (!p) return;
+    const text = '﻿' + S.gamesCsv(p.games);
+    const slug = String(p.name || 'player').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'player';
+    try {
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = 'plate450-games-' + slug + '-' + today() + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      ui.flash = 'Spreadsheet saved. Open it in Excel, Numbers or Google Sheets.';
+      render();
+    } catch (e) {
+      openModal('<h3>Copy your spreadsheet</h3><p class="muted">Your browser blocked the download. Copy this text into a file ending in .csv.</p><textarea class="copybox" readonly>' + esc(text) + '</textarea><div class="actions"><button class="btn" data-action="modal-close">Close</button></div>');
     }
   }
 
@@ -1690,10 +1783,10 @@
     save();
   }
   window.DDApp = {
-    ext: ext, Sim: Sim, content: () => CONTENT, preview: () => PREVIEW, contactEmail: CONTACT_EMAIL, esc: esc,
+    ext: ext, paintBanner: () => renderBanner(), Sim: Sim, content: () => CONTENT, preview: () => PREVIEW, contactEmail: CONTACT_EMAIL, esc: esc,
     player: () => { const p = player(); return p && isUnlocked(p) ? p : null; },
     iqData: iqData, recordQuiz: recordQuiz, diamondSvg: diamondSvg, scoreboard: scoreboard, render: render, go: go, footer: footer, emptyState: emptyState,
-    flash: (m) => { ui.flash = m; }, save: () => save(), getDb: () => (demo ? demo.real : db), setDb: setDb, setConsent: () => { db.cons = { v: TERMS_V, at: today() }; save(); }, sanitizeDb: sanitizeDb, openModal: openModal, closeModal: closeModal,
+    flash: (m) => { ui.flash = m; }, save: () => save(), getDb: () => (demo ? demo.real : db), setDb: setDb, setConsent: () => { db.cons = { v: TERMS_V, at: today() }; if (!termsOk()) db.terms = { v: TERMS_V, at: today() }; save(); }, termsState: termsState, termsVersion: () => TERMS_V, syncConsent: () => { if (db.terms && (!db.cons || db.cons.v < db.terms.v)) { db.cons = { v: db.terms.v, at: db.terms.at }; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* ignore */ } return true; } return false; }, sanitizeDb: sanitizeDb, openModal: openModal, closeModal: closeModal,
     demo: { on: demoOn, off: demoOff, active: () => !!demo },
     shareBase: shareBase, colors: COLORS, fmtPid: fmtPid, closeShare: () => closeModal()
   };
@@ -1754,7 +1847,10 @@
     },
     'sim-lvl': (el) => { ui.sim.lvl = [1, 2, 3].indexOf(Number(el.dataset.v)) >= 0 ? Number(el.dataset.v) : 0; render(); },
     'sim-menu': () => { ui.sim.round = null; render(); window.scrollTo(0, 0); },
-    'snooze-safe': () => { db.snooze = addDays(7); save(); render(); },
+    'terms-decline': () => openModal('<h3>That is okay</h3><p>We cannot offer the diary without agreement to the Terms, so it stays paused. Your stats are yours: you can save a backup file or erase them' + (ext.signedIn && ext.signedIn() ? ', and you can delete your online account' : '') + '. While you have not agreed, the app sends us nothing at all, not even anonymous counts.</p>' +
+      '<div class="actions" style="flex-direction:column;align-items:stretch"><button class="btn" data-action="export">Save a backup file</button>' + (ext.signedIn && ext.signedIn() ? '<button class="btn ghost" data-action="cloud-del">Delete my online account</button>' : '') + '<button class="btn danger" data-action="reset-all">Erase everything on this device</button><button class="btn ghost" data-action="modal-close">Go back</button></div>'),
+    'snooze-safe': () => { db.snooze = addDays(7); db.nz = nudgeNext(); save(); render(); },
+    'nudge-online': () => { db.nz = nudgeNext(); save(); const f = ext.actions['cloud-open']; if (f) f(); },
     'lock-now': () => { const p = player(); if (p && p.lock) { setUnlocked(p.id, false); go('home'); } },
     'fold-all': (el) => { const open = el.dataset.val === '1'; const host = el.closest('details[data-fold]'); if (host) host.querySelectorAll('details[data-fold]').forEach((d) => { d.open = open; }); },
     'pin-set': () => openPinModal('set'),
@@ -1875,6 +1971,7 @@
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, fallback); else fallback();
     },
     export: () => exportBackup(),
+    'export-csv': () => exportCsv(),
     import: () => { const f = $('#import-file'); if (f) f.click(); },
     'reset-player': () => confirmModal('Delete ' + player().name + '’s data?', 'All of this player’s games and goals will be removed from this device. Export a backup first if you might want them back.', 'Delete player', 'confirm-reset-player'),
     'confirm-reset-player': () => {
@@ -1887,6 +1984,13 @@
   };
 
   const forms = {
+    'terms-accept': (f) => {
+      if (!(f.elements.agree && f.elements.agree.checked)) { showErrors(f.querySelector('[data-errbox]'), ['Please tick the box to agree, or choose I do not agree.']); return; }
+      db.terms = { v: TERMS_V, at: today() };
+      if (ext.signedIn && ext.signedIn()) db.cons = { v: TERMS_V, at: today() };   // an account holder's agreement is recorded with the account on the next sync
+      ui.flash = 'Thank you. You agreed to version ' + TERMS_V + ' on ' + today() + '.';
+      save(); go('home'); render();
+    },
     idol: (f) => {
       const p = player(), el = f.elements; if (!p) return;
       const k = el.pick && el.pick.value !== '' ? ui.idolList[Number(el.pick.value)] : null;

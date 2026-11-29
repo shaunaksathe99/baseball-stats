@@ -259,7 +259,7 @@
       inp('website', 'Website', 'https://example.com', ' maxlength="200" inputmode="url"') + inp('email', 'Business email', '', ' maxlength="100" inputmode="email"') + inp('phone', 'Business phone', '', ' maxlength="25" inputmode="tel"') +
       '<div class="field"><label for="lf-notes">Anything else (optional)</label><textarea id="lf-notes" name="notes" rows="3" maxlength="300"></textarea></div>' +
       '<div class="hp" aria-hidden="true"><label for="lf-web2">Leave this empty</label><input id="lf-web2" name="web2" type="text" tabindex="-1" autocomplete="off"></div>' +
-      '<label class="check agree"><input type="checkbox" name="confirm"> <span>I am 18 or older, this is my own business, program or team, and this information may be published on Plate 450 Diary. I understand this site does not endorse listings.</span></label>' +
+      '<label class="check agree"><input type="checkbox" name="confirm"> <span>I am 18 years or older, this is my own business, program or team, and this information may be published on Plate 450 Diary. I understand this site does not endorse listings.</span></label>' +
       '<button class="btn block" type="submit">Prepare my listing request</button><p class="hint">Nothing is sent yet. You will review your request first, then choose to send it.</p></form></section>' + A.footer();
   }
 
@@ -336,7 +336,7 @@
     A.ext.listingSend({ text: r.text, replyTo: r.email, name: r.name, hp: r.hp }).then(function (res) {
       r.sending = false;
       if (res && res.ok) { r.sent = true; A.render(); return; }
-      var why = !res || res.status === 0 ? 'We could not reach the server. Check your connection.' : res.status === 429 ? 'Too many requests right now. Please try again later.' : res.status === 403 ? 'The security check did not pass. Please try again.' : 'That did not go through.';
+      var why = !res || res.status === 0 ? 'We could not reach the server. Check your connection.' : res.status === 429 ? 'Too many requests right now. Please try again later.' : res.status === 403 ? 'The security check did not pass. Please try again.' : 'That did not go through' + (res && /^[a-z]{2,12}$/.test(String(res.error || '')) ? ' (code: ' + res.error + ').' : '.');
       r.err = why + ' You can also use Email it or Copy text below, and we will add it by hand.';
       A.render(); if (A.ext.listingTsMount) A.ext.listingTsMount();
     });
@@ -353,7 +353,7 @@
     var raw = { type: el.type.value, name: el.name.value, tagline: el.tagline.value, services: el.services.value, ages: el.ages.value, city: el.city.value, state: el.state.value, zip: el.zip.value, areas: el.areas.value, website: el.website.value, email: el.email.value, phone: el.phone.value, notes: el.notes.value };
     var res = C.clean('directory', raw, {}), errs = res.errors.slice();
     if (!/^\d{5}$/.test(String(el.zip.value).replace(/\s+/g, '')) && errs.indexOf('The ZIP code must be 5 digits.') < 0) errs.push('Add your 5-digit ZIP code so families nearby can find you.');
-    if (!el.confirm.checked) errs.push('Please confirm that you are 18 or older and that this is your own business or team.');
+    if (!el.confirm.checked) errs.push('Please confirm that you are 18 years or older and that this is your own business or team.');
     if (errs.length) { box.hidden = false; box.innerHTML = errs.length === 1 ? esc(errs[0]) : '<ul>' + errs.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul>'; box.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     st.req = { text: C.buildRequest(res.item), name: res.item.name || '', email: res.item.email || '', hp: el.web2 ? el.web2.value : '', sending: false, sent: false, err: '' };
     A.render(); if (A.ext.listingTsMount) A.ext.listingTsMount();

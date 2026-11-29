@@ -186,10 +186,11 @@ main { padding-top: 14px; outline: none; }
 
 /* Forms */
 label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
-input[type=text], input[type=search], input[type=date], input[type=number], select, textarea {
+input[type=text], input[type=search], input[type=date], input[type=number], input[type=email], select, textarea {
   width: 100%; font: inherit; font-size: 16px; color: var(--chalk);
   background: var(--ov); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-height: 48px;
 }
+input[type=email] { min-height: 56px; }
 select option { color: #000; }
 input::placeholder { color: var(--faint); }
 .field { margin-bottom: 14px; }

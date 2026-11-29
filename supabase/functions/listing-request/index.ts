@@ -33,7 +33,23 @@ async function sha(text: string) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
-function oneLine(s: unknown, n: number) { return String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7E -￿]/g, '').trim().slice(0, n); }
+// Keeps printable characters only (no control characters, no line breaks) and cuts to n characters.
+function oneLine(s: unknown, n: number) {
+  let out = '';
+  for (const ch of String(s ?? '').replace(/[\r\n\t]+/g, ' ')) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 32 && c !== 127 && !(c >= 128 && c < 160)) out += ch;
+  }
+  return out.trim().slice(0, n);
+}
+// True if the text holds control characters other than tab and line breaks.
+function hasControl(s: string) {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if ((c < 32 && c !== 9 && c !== 10 && c !== 13) || c === 127) return true;
+  }
+  return false;
+}
 
 async function db(path: string, init: RequestInit = {}) {
   const url = env('SUPABASE_URL') + '/rest/v1/' + path, key = env('SUPABASE_SERVICE_ROLE_KEY');
@@ -58,7 +74,7 @@ Deno.serve(async (req: Request) => {
   if (typeof b.hp === 'string' && b.hp.trim() !== '') return reply(200, { ok: true }, origin);
 
   const text = typeof b.text === 'string' ? b.text.replace(/\r\n/g, '\n') : '';
-  if (text.length < 40 || text.length > MAX_TEXT || !text.startsWith('PLATE 450 DIARY LISTING REQUEST') || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) return reply(400, { ok: false, error: 'text' }, origin);
+  if (text.length < 40 || text.length > MAX_TEXT || !text.startsWith('PLATE 450 DIARY LISTING REQUEST') || hasControl(text)) return reply(400, { ok: false, error: 'text' }, origin);
   const replyTo = oneLine(b.replyTo, 100);
   if (replyTo && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(replyTo)) return reply(400, { ok: false, error: 'email' }, origin);
   const name = oneLine(b.name, 80) || 'New listing';
@@ -73,7 +89,7 @@ Deno.serve(async (req: Request) => {
     try {
       const v = await (await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form })).json();
       if (!v.success) return reply(403, { ok: false, error: 'check' }, origin);
-    } catch { return reply(502, { ok: false, error: 'check' }, origin); }
+    } catch (e) { console.error('could not reach turnstile', String(e)); return reply(502, { ok: false, error: 'check' }, origin); }
   }
 
   // Rate limit: a few per visitor per hour, and a daily cap for everyone. Only a one-way hash of the IP is kept.
@@ -85,7 +101,7 @@ Deno.serve(async (req: Request) => {
     if (await countSince('', dayAgo) >= ALL_PER_DAY) return reply(429, { ok: false, error: 'busy' }, origin);
     await db('listing_rate', { method: 'POST', body: JSON.stringify({ ip_hash: ipHash }) });
     db('listing_rate?at=lt.' + encodeURIComponent(new Date(Date.now() - 2 * 86400_000).toISOString()), { method: 'DELETE' }).catch(() => {});
-  } catch { return reply(502, { ok: false, error: 'limit' }, origin); }
+  } catch (e) { console.error('rate limit database error', String(e)); return reply(502, { ok: false, error: 'limit' }, origin); }
 
   const to = env('LISTING_TO'), key = env('RESEND_API_KEY');
   if (!to || !key) return reply(500, { ok: false, error: 'config' }, origin);
@@ -96,7 +112,11 @@ Deno.serve(async (req: Request) => {
   if (replyTo) mail.reply_to = replyTo;
   try {
     const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(mail) });
-    if (!r.ok) return reply(502, { ok: false, error: 'send' }, origin);
-  } catch { return reply(502, { ok: false, error: 'send' }, origin); }
+    if (!r.ok) {
+      // The reason goes to the function log only (Resend's reply never contains your key).
+      console.error('resend refused the email', r.status, (await r.text()).slice(0, 400));
+      return reply(502, { ok: false, error: 'send' }, origin);
+    }
+  } catch (e) { console.error('could not reach resend', String(e)); return reply(502, { ok: false, error: 'send' }, origin); }
   return reply(200, { ok: true }, origin);
 });

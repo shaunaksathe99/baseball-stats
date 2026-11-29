@@ -386,6 +386,38 @@
     return { current: run, best: best };
   }
 
+
+  /* A spreadsheet (CSV) of one player's games. Text cells that start with = + - or @ get a leading apostrophe so a spreadsheet
+     program can never run them as a formula. Numbers are written as plain numbers. */
+  var CSV_BAT = ['ab', 'h', 'd', 't', 'hr', 'rbi', 'r', 'bb', 'k', 'hbp', 'sf', 'sb'];
+  var CSV_BAT_HEAD = ['AB', 'H', '2B', '3B', 'HR', 'RBI', 'R', 'BB', 'K', 'HBP', 'SF', 'SB'];
+  var CSV_PIT = ['outs', 'h', 'r', 'er', 'bb', 'k', 'pitches'];
+  var CSV_PIT_HEAD = ['Pitching outs', 'Pitching H', 'Pitching R', 'ER', 'Pitching BB', 'Pitching K', 'Pitches'];
+  var CSV_FLD = ['po', 'a', 'e', 'cs', 'ci'];
+  var CSV_FLD_HEAD = ['PO', 'A', 'E', 'CS', 'CI'];
+  function csvText(v) {
+    v = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+    return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  function csvNum(v) { v = Number(v); return isFinite(v) ? String(v) : ''; }
+  function gamesCsv(games) {
+    var head = ['Date', 'Season', 'Team', 'Level', 'Jersey', 'Opponent', 'Result', 'Our runs', 'Their runs', 'Position']
+      .concat(CSV_BAT_HEAD, ['IP'], CSV_PIT_HEAD, CSV_FLD_HEAD);
+    var rows = [head.map(csvText).join(',')];
+    sortGames(games || []).forEach(function (g) {
+      var b = g.bat || {}, p = g.pit || {}, f = g.fld || {};
+      var cells = [g.date, g.season, g.team, g.level, g.jersey, g.opp, g.result, g.us == null ? '' : g.us, g.them == null ? '' : g.them, (g.fi && g.fi.length) ? 'By inning' : g.pos].map(csvText);
+      CSV_BAT.forEach(function (k) { cells.push(csvNum(b[k])); });
+      var outs = Number(p.outs) || 0;
+      cells.push(outs ? Math.floor(outs / 3) + '.' + (outs % 3) : '0.0');
+      CSV_PIT.forEach(function (k) { cells.push(csvNum(p[k])); });
+      CSV_FLD.forEach(function (k) { cells.push(csvNum(f[k])); });
+      rows.push(cells.join(','));
+    });
+    return rows.join('\r\n') + '\r\n';
+  }
+
   function badgeIds() { return BADGES.map(function (b) { return b.id; }); }
 
   function badges(games) {
@@ -404,7 +436,7 @@
     fmtRate: fmtRate, fmtEra: fmtEra, fmtIP: fmtIP, fmtCount: fmtCount, fmtMetric: fmtMetric,
     sortGames: sortGames, seasonNames: seasonNames, groups: groups, series: series,
     metricById: metricById, metricValue: metricValue, goalStatus: goalStatus, badges: badges,
-    hitStreak: hitStreak, badgeIds: badgeIds, validateGame: validateGame,
+    hitStreak: hitStreak, gamesCsv: gamesCsv, badgeIds: badgeIds, validateGame: validateGame,
     parseInnings: parseInnings, fmtInnings: fmtInnings, fieldingByPosition: fieldingByPosition, validateFi: validateFi, validateCatcher: validateCatcher, POS_ORDER: POS_ORDER
   };
 });

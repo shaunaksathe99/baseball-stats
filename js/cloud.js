@@ -32,8 +32,9 @@
       if (b.dy && (!a.dy || (b.dy.l || '') > (a.dy.l || ''))) a.dy = clone(b.dy); else if (a.dy && b.dy) a.dy.b = Math.max(a.dy.b || 0, b.dy.b || 0);
       if (!lp.last || !lp.last.season) lp.last = rp.last || lp.last;
     });
-    if (!out.terms && remote && remote.terms) out.terms = clone(remote.terms);
-    if (!out.cons && remote && remote.cons) out.cons = clone(remote.cons);
+    // An acceptance is never rolled back: keep the record for the newer Terms version.
+    if (remote && remote.terms && (!out.terms || remote.terms.v > out.terms.v)) out.terms = clone(remote.terms);
+    if (remote && remote.cons && (!out.cons || remote.cons.v > out.cons.v)) out.cons = clone(remote.cons);
     return out;
   }
   function hasPlayers(d) { return !!(d && d.players && d.players.length); }
@@ -79,7 +80,7 @@
     function resetTs() { ts.token = ''; try { if (ts.id !== null && win.turnstile) win.turnstile.reset(ts.id); } catch (e) { /* ignore */ } }
     var st = { s: null, last: '', dirty: false, at: 0 };
     try { var raw = JSON.parse(localStorage.getItem(K) || 'null'); if (raw && raw.s && raw.s.a && raw.s.r && raw.s.u) st = { s: { a: String(raw.s.a), r: String(raw.s.r), x: Number(raw.s.x) || 0, u: String(raw.s.u), e: String(raw.s.e || '') }, last: String(raw.last || ''), dirty: !!raw.dirty, at: Number(raw.at) || 0 }; } catch (e) { /* start signed out */ }
-    var ui = { status: 'idle', msg: '', email: '', busy: false, again: false, timer: null };
+    var ui = { status: 'idle', msg: '', email: '', busy: false, again: false, timer: null, health: '' };
     function persist() { try { localStorage.setItem(K, JSON.stringify(st)); } catch (e) { /* ignore */ } }
     function signedIn() { return !!st.s; }
 
@@ -107,7 +108,25 @@
       });
     }
 
-    function setStatus(s, m) { ui.status = s; ui.msg = m || ''; refresh(); }
+    /* When a sync fails we ask our own health check whether the online service is up, so the banner can say which it is.
+       The check carries no data at all. */
+    function ping() {
+      return fetch(url + '/functions/v1/health', { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', headers: { apikey: key } })
+        .then(function (r) { return r.json().then(function (j) { return r.ok && j && j.ok === true; }, function () { return false; }); }, function () { return false; });
+    }
+    function checkHealth() { return ping().then(function (ok) { ui.health = ok ? 'up' : 'down'; A.paintBanner && A.paintBanner(); }); }
+    function setStatus(s, m) {
+      var was = ui.status; ui.status = s; ui.msg = m || '';
+      if (s === 'error') checkHealth(); else if (s === 'ok' || s === 'idle' || s === 'out') ui.health = '';
+      refresh();
+      if (was !== s && A.paintBanner) A.paintBanner();   // the banner redraws on its own, never the page you are typing in
+    }
+    A.ext.banner = function () {
+      if (!on || !signedIn()) return '';
+      if (ui.status === 'offline') return '<div class="notice" role="status"><b>You are offline.</b> Your stats are safe on this device and will sync when you are back online.</div>';
+      if (ui.status === 'error') return '<div class="notice" role="status"><b>' + (ui.health === 'up' ? 'Sync hit a snag.' : 'Sync is down.') + '</b> Your stats are safe on this device. ' + (ui.health === 'up' ? 'We will try again soon.' : 'They will sync when the online service is back.') + '</div>';
+      return '';
+    };
     /* The header button: "Sign in" when signed out, "Account" with a status dot when signed in. */
     function paintAcct() {
       var b = document.getElementById('acct'); if (!b) return;
@@ -120,7 +139,7 @@
     function refresh() {
       paintAcct();
       var h = (location.hash || '#home');
-      if (h === '#about' || h === '#home' || h === '' ) A.render();
+      if (h === '#about' || h === '#home' || h === '' || h.indexOf('#studio/dashboard') === 0) A.render();
     }
 
     function push(local) {
@@ -135,6 +154,8 @@
       if (!on || !signedIn()) return Promise.resolve();
       if (ui.busy) { ui.again = true; return Promise.resolve(); }
       ui.busy = true; setStatus('syncing');
+      // A signed-in parent who agreed to the Terms on this device has agreed for the account too, so the account record catches up.
+      if (A.syncConsent && A.syncConsent()) { st.dirty = true; persist(); }
       return ensureToken().then(function (ok) {
         if (!ok) throw new Error('auth');
         return req('GET', '/rest/v1/diaries?select=data,updated_at');
@@ -155,6 +176,13 @@
       }).then(function () { ui.busy = false; if (ui.again) { ui.again = false; schedule(500); } });
     }
     function schedule(ms) { if (!on || !signedIn()) return; clearTimeout(ui.timer); ui.timer = setTimeout(sync, ms === undefined ? 2500 : ms); }
+    A.ext.signedIn = signedIn; A.ext.cloudReady = function () { return on; };
+    A.ext.healthCheck = function () { return on ? ping() : Promise.resolve(false); };
+    // Signed-in database function call (used by the private Studio's founders dashboard; the database decides who may read the answer).
+    A.ext.rpc = function (name, args) {
+      if (!on || !signedIn()) return Promise.resolve({ ok: false, status: 401, json: null });
+      return ensureToken().then(function (ok) { return ok ? req('POST', '/rest/v1/rpc/' + name, args || {}) : { ok: false, status: 401, json: null }; });
+    };
     A.ext.onSave = function () { if (!signedIn()) return; st.dirty = true; persist(); schedule(); };
     paintAcct();
     if (on) {
@@ -169,21 +197,21 @@
     var GATE = 'dugoutDiary.agegate', HOLD = 24 * 3600 * 1000;
     function gateBlocked() { try { var v = Number(localStorage.getItem(GATE)); return v > 0 && Date.now() - v < HOLD; } catch (e) { return false; } }
     function stepAsk() {
-      A.openModal('<h3>Ask a parent or guardian</h3><p>Online saving has to be set up by a parent or guardian (18 or older). Please ask one to do it for you.</p>' +
+      A.openModal('<h3>Ask a parent or guardian</h3><p>Online saving has to be set up by a parent or guardian (18 years or older). Please ask one to do it for you.</p>' +
         '<p class="muted">Your diary already works on this device with no account, and you can keep logging games. A parent can add your player to their account later.</p>' +
         '<div class="actions"><button class="btn" data-action="modal-close">OK</button></div>');
     }
     function stepAge() {
       if (gateBlocked()) { stepAsk(); return; }
       A.openModal('<h3>Who is setting this up?</h3><p class="muted">Online accounts are for parents and guardians. One account can hold all of your family’s players.</p>' +
-        '<div class="actions" style="flex-direction:column;align-items:stretch"><button class="btn" data-action="cloud-age-adult">I’m a parent or guardian (18 or older)</button>' +
-        '<button class="btn ghost" data-action="cloud-age-kid">I’m a player, or I’m under 18</button><button class="btn ghost" data-action="modal-close">Cancel</button></div>');
+        '<div class="actions" style="flex-direction:column;align-items:stretch"><button class="btn" data-action="cloud-age-adult">I’m a parent or guardian (18 years or older)</button>' +
+        '<button class="btn ghost" data-action="cloud-age-kid">I’m a player, or I’m younger than 18 years</button><button class="btn ghost" data-action="modal-close">Cancel</button></div>');
     }
     function stepEmail(msg) {
       A.openModal('<h3>Parent or guardian sign-in</h3><p class="muted">Keep the family’s diary safe and use it on any phone or computer. We email a one-time code to approve the account, so there is no password to remember.</p>' +
         '<form data-form="cloud-email" novalidate><div class="error" data-errbox hidden role="alert"></div>' +
         '<div class="field"><label for="cl-email">Parent or guardian email</label><input id="cl-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="120" value="' + esc(ui.email) + '"></div>' +
-        '<label class="check"><input type="checkbox" name="agree"> <span>I am a parent or guardian, 18 or older. I give permission for my child’s diary (nicknames, stats and notes) to be saved online under my email, and I accept the <a href="#terms" target="_blank" rel="noopener">Terms &amp; Privacy Notice</a>.</span></label>' +
+        '<label class="check"><input type="checkbox" name="agree"> <span>I am a parent or guardian, 18 years or older. I give permission for my child’s diary (nicknames, stats and notes) to be saved online under my email, and I accept the <a href="#terms" target="_blank" rel="noopener">Terms &amp; Privacy Notice</a>.</span></label>' +
         '<p class="hint">Use your own email, not your child’s. We send the approval code there. Only your email is stored, never your child’s.</p>' +
         '<div id="cl-ts"></div><div class="actions"><button type="button" class="btn ghost" data-action="modal-close">Cancel</button><button class="btn" type="submit">Email me a code</button></div></form>');
       mountTs();
@@ -196,6 +224,13 @@
         '<div class="field"><label for="cl-code">Code from the email</label><input id="cl-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></div>' +
         '<div class="actions"><button type="button" class="btn ghost" data-action="cloud-back">Back</button><button class="btn" type="submit">Approve and sign in</button></div></form>');
       if (msg) { var f = document.querySelector('form[data-form=cloud-code]'); if (f) err(f, msg); }
+    }
+    /* A brand-new parent account notes the league label from the link or QR code that brought this device (the most recent one),
+       only so we can count how many accounts each league brings. The server ignores it unless the account is under 15 minutes old. */
+    function noteSource() {
+      var s = ''; try { s = String(localStorage.getItem('plate450.src') || ''); } catch (e) { s = ''; }
+      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(s)) return;
+      ensureToken().then(function (ok) { if (ok) req('POST', '/rest/v1/rpc/note_account_source', { s: s }); });
     }
     A.ext.actions['cloud-open'] = function () { ui.email = ''; stepAge(); };
     A.ext.actions['cloud-age-adult'] = function () { stepEmail(); };
@@ -224,7 +259,7 @@
       if (!/^\d{6,10}$/.test(code)) return err(f, 'Type the 6-digit code from the email.');
       err(f, ''); var b = f.querySelector('button[type=submit]'); b.disabled = true; b.textContent = 'Checking…';
       req('POST', '/auth/v1/verify', { type: 'email', email: ui.email, token: code }, { noAuth: true }).then(function (r) {
-        if (r.ok && takeSession(r.json)) { st.last = ''; A.setConsent(); st.dirty = hasPlayers(A.getDb()); persist(); A.closeModal(); A.flash('Signed in. Syncing your diary…'); sync(); return; }
+        if (r.ok && takeSession(r.json)) { st.last = ''; A.setConsent(); st.dirty = hasPlayers(A.getDb()); persist(); A.closeModal(); A.flash('Signed in. Syncing your diary…'); noteSource(); sync(); return; }
         b.disabled = false; b.textContent = 'Approve and sign in';
         err(f, r.status === 0 ? 'Could not reach the sign-in service. Check your connection.' : 'That code did not work. It may have expired. Go back to get a new one.');
       });

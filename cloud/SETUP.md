@@ -50,7 +50,7 @@ One account holds all of a family's players, up to 12, and they switch between t
 Limit: email cannot prove who owns the inbox, so a child with their own email or a parent's unlocked phone could still approve it. This is the same "email plus consent" approach other family apps use. It is not formal verifiable parental consent.
 
 ## Before you launch (not code)
-- `CONTACT_EMAIL` in `js/app.js` is set to Contact.Plate450@gmail.com. The Terms & Privacy page promises a way to ask what is stored or have it removed.
+- `CONTACT_EMAIL` in `js/app.js` is set to contact@plate450.com. The Terms & Privacy page promises a way to ask what is stored or have it removed.
 - Under-13 players: the sign-in screen says only a parent or guardian (18+) may create the account and stores only their email. This is a simple consent step. If you plan to market to young children or grow widely, have a lawyer review it against COPPA.
 - Supabase is a data processor. Keep their terms (supabase.com/privacy) in mind when you describe who holds the data.
 
@@ -89,3 +89,54 @@ The "Request a listing" form can send each request straight to a Resend inbox. T
 8. **Test.** On the live site open Learn -> Directory -> Request a listing, fill it in, tap Prepare, then Send. The email should appear in Resend's Receiving tab within a minute.
 
 Protections: Cloudflare Turnstile, a hidden trap field that bots fill in, a limit of 3 requests per visitor per hour and 40 per day in total (so the free Resend plan, 100 emails a day shared with sign-in codes, is safe), and length and format checks on the server. If the function is not deployed or fails, the form shows a friendly message and the person can still use Email it or Copy text.
+
+
+## Anonymous usage counts (about 10 minutes)
+
+The app sends two tiny anonymous counts, so you can see where usage comes from without any account or per-player tracking: a **visit** (at most once a day per device) and a **game saved** (the count only). Each count carries a source label from the link or QR code (`?s=lakeside-league`) and the city / state / ZIP only if the person typed them on a player card. The server stores no IP address, name, Player ID, device ID or email. Nothing is sent from localhost, the tour examples or Studio preview. The Terms & Privacy page (sections 2 to 7) describes exactly this, so do not change what is sent without changing that text.
+
+1. **SQL.** SQL Editor -> New query, paste all of `cloud/usage.sql`, Run. (Tables: `usage_counts`, `usage_rollup`; views: `usage_totals`, `usage_by_source`, `usage_by_state`, `usage_places_raw`; function: `usage_report`.)
+2. **Deploy.** `supabase functions deploy usage-count --no-verify-jwt` (same CLI login and link as the listing function). No secrets are needed. Optional: `DAILY_CAP` (default 20000 counts a day) and `ALLOWED_ORIGINS`.
+3. **Test.** Open the live site in a fresh browser profile, then SQL Editor: `select * from public.usage_totals;`. Open `https://diary.plate450.com/?s=test-link` and check `select * from public.usage_by_source;`.
+4. **Reading the numbers.**
+   - Founders: `usage_totals` (lifetime, last 30, 60, 90 days), `usage_by_source`, `usage_by_state`, `usage_places_raw` (raw city / ZIP, never share this one).
+   - Anything shared with partners, funders or a buyer: `select * from public.usage_report(90);` It shows a city or ZIP only when at least 5 counts are behind it and folds smaller places into the state. The floor counts events, not unique devices, because there is no device identifier. Do not share overlapping periods that would let someone subtract a small place out.
+5. **12-month retention.** Once a month run `select public.usage_purge();` (it rolls rows older than a year into state-level totals, then deletes the raw rows), or enable the `pg_cron` extension and uncomment the schedule line at the bottom of `usage.sql`.
+6. **Source labels.** Give every outreach channel its own label: `https://diary.plate450.com/?s=` plus lowercase letters, numbers and dashes (up to 40), for example `?s=flyer-lakeside-ll`, `?s=coach-garcia`, `?s=ig-bio`. The label is remembered on that device for later visits.
+
+## Account numbers and unused-account cleanup (about 15 minutes)
+
+1. **SQL.** Paste all of `cloud/metrics.sql` and Run (after `schema.sql`). Then `select * from public.account_metrics;` shows accounts, new in 30 days, accounts that logged a game in the last 30 and 90 days; `select * from public.account_retention;` shows 30-day retention by signup month. Counts only: no emails.
+2. **Unused accounts.** The Terms promise an email 30 days before an account unused for 24 months is deleted. Deploy the function: `supabase functions deploy inactive-accounts --no-verify-jwt`, and set `supabase secrets set CRON_SECRET=any-long-random-text` (it also uses `RESEND_API_KEY`).
+3. **Run it daily.** Supabase Dashboard -> Integrations -> Cron (or `pg_cron`), a daily HTTP request to `https://jjldpvkfnnoxrswlrcjl.supabase.co/functions/v1/inactive-accounts` with the header `x-cron-secret: <your CRON_SECRET>`. Until accounts are two years old it finds nothing, so you can set this up later, but do it before the first account turns 23 months old (late 2028).
+4. **Test safely.** In SQL Editor `select * from public.inactive_due();` lists who would be emailed today. Do not run the function against real accounts for testing.
+
+
+## Terms updates: acceptance records and change notices (about 10 minutes)
+
+When the Terms change in a meaningful way, `TERMS_V` in `js/app.js` goes up by one and every existing user sees a "Terms updated" screen (what changed, a tick box, Agree, or I do not agree) before they can keep using the diary. Agreement is never automatic. Edit the list `TERMS_CHANGES` next to `TERMS_V` so the screen says what changed. Typo fixes and wording clean-ups should NOT bump the version, because a bump interrupts every family. Avoid bumps in January to March (registration season).
+
+1. **SQL.** Paste all of `cloud/terms.sql` and Run (after `schema.sql`). It creates `terms_acceptances` (a permanent history: one row per account per version, with our server's time), copies any agreement already saved in existing accounts, and keeps recording new ones automatically when a diary syncs.
+2. **Who accepted what.** `select * from public.terms_version_counts;` (counts per latest version, safe to share). `select * from public.account_terms_status where latest_version < 7 or latest_version is null;` lists accounts still on an older version (founders only; it shows emails).
+3. **Email account holders after a new version.** Deploy `supabase functions deploy terms-notice --no-verify-jwt` (uses the same `RESEND_API_KEY` and `CRON_SECRET`). After the new site is live, call it by hand (example is at the top of `supabase/functions/terms-notice/index.ts`) with the version and the same bullet list as `TERMS_CHANGES`. It emails each account once per version, up to 90 a day (Resend's free plan limit is about 100); run it again the next day until it reports 0.
+4. **Guests (no account) are not recorded on our side, by design.** Their agreement lives on their own device and the app asks them on their next visit. If someone asks us to prove what they agreed to, we can only show account holders.
+5. **If an account is deleted,** its acceptance rows go with it (the Terms say so). If counsel wants consent proof kept after deletion, that is a policy decision to make with them first.
+
+
+## Version 8 additions: health check, league labels, founders dashboard, monitoring (about 40 minutes)
+
+Do these in order. Nothing here changes what visitors see until the matching site build is live.
+
+1. **SQL.** Paste all of `cloud/v8.sql` and Run (after `schema.sql`, `usage.sql`, `metrics.sql` and `terms.sql`). It adds: `health_ping()` (used by the health function), the table `account_source` and `note_account_source()` (the league label of a new account, stored only if the account is under 15 minutes old and has none yet), the table `founders` and `founder_overview(days)` (totals only; floor of 5), and a grant so the purge function can run.
+2. **Founders list.** Add each founder (use the email you sign in with): `insert into public.founders (email) values ('you@example.com');`. Anyone not on the list gets nothing back from `founder_overview`.
+3. **Deploy the functions.**
+   - `supabase functions deploy health --no-verify-jwt` (the site calls it only when a sync fails, to tell "Sync hit a snag" from "Sync is down". It returns `{"ok":true}` and no data.)
+   - `supabase functions deploy usage-purge --no-verify-jwt`
+   - Redeploy `inactive-accounts` (it now pings a heartbeat after a good run).
+4. **Secrets** (project-wide, so the two heartbeat names must differ): `supabase secrets set HEARTBEAT_INACTIVE_URL=<ping address> HEARTBEAT_PURGE_URL=<ping address>`. Create the two checks at Healthchecks.io (free): period 1 day plus a 1 day grace for the daily run, 1 month plus 3 days for the purge. Email both founders on alert. Never put these addresses in a document or the repo.
+5. **Schedule.** Supabase Dashboard -> Integrations -> Cron: `usage-purge` monthly with header `x-cron-secret: <CRON_SECRET>`; `inactive-accounts` daily (as above).
+6. **Uptime monitor.** Create a free monitor (UptimeRobot or Better Stack) on `https://diary.plate450.com/` and on `https://<project>.supabase.co/functions/v1/health` (expect HTTP 200 and `ok`). Alert both founders by email and text. Also subscribe to the status pages of Supabase, GitHub, Cloudflare and Resend.
+7. **Turnstile for the Studio dashboard.** The founders dashboard signs in from `http://localhost:8000/#studio/dashboard`. In Cloudflare Turnstile add `localhost` to the allowed hostnames of the site key (keep `diary.plate450.com`).
+8. **Test.** Sign in on the Studio, open Founders dashboard: you should see totals. With an email not on the list you should see "Not on the founders list".
+9. **Terms Version 8 test (before deploying the site).** Terms Version 8 (AI statement, league name noted on accounts, spreadsheet export, a definition of "tracking") re-prompts everyone. Before it goes live: with the previous live version (7), create a few test accounts, accept, and sign out. Then deploy Version 8, sign in, and check that you are re-prompted, that `select * from public.terms_acceptances order by accepted_at;` shows version 7 then 8, that the terms-notice email arrives (`terms-notice` with version 8 and the same bullets as `TERMS_CHANGES`), and that "I do not agree" behaves as the screen says.
+10. **League labels.** A person who opens a link such as `https://diary.plate450.com/?s=reno-s-2027-ll` has that label remembered on the device. If they create an account, the most recent label on the device at sign-up is stored once against the new account (never changed later). Use the Studio **Link & QR maker** (see `STUDIO-README.md`) so labels always follow `city-season-year-league`, 40 characters or fewer, never a person's name.

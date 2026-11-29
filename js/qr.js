@@ -1,4 +1,4 @@
-/* Plate 450 Diary - tiny QR code generator (byte mode, error correction L, versions 1 to 14). No DOM access, so it can be unit tested in Node.
+/* Plate 450 Diary - tiny QR code generator (byte mode, error correction L, M, Q or H, versions 1 to 14). No DOM access, so it can be unit tested in Node.
    Follows the QR Code Model 2 standard: data bits, Reed-Solomon error correction over GF(256), the eight mask patterns and the format and version bits. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -6,8 +6,20 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var ECC_PER_BLOCK = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30];   // level L, index = version
-  var NUM_BLOCKS = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4];
+  // Error-correction words per block and block counts, by level, index = version.
+  var ECC_PER_BLOCK = {
+    L: [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30],
+    M: [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24],
+    Q: [0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20],
+    H: [0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24]
+  };
+  var NUM_BLOCKS = {
+    L: [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4],
+    M: [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9],
+    Q: [0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16],
+    H: [0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16]
+  };
+  var FORMAT_BITS = { L: 1, M: 0, Q: 3, H: 2 };   // the two level bits in the format information
   var MAX_VERSION = 14;
 
   function rawModules(v) {
@@ -15,7 +27,7 @@
     if (v >= 2) { var a = Math.floor(v / 7) + 2; r -= (25 * a - 10) * a - 55; if (v >= 7) r -= 36; }
     return r;
   }
-  function dataCodewords(v) { return Math.floor(rawModules(v) / 8) - ECC_PER_BLOCK[v] * NUM_BLOCKS[v]; }
+  function dataCodewords(v, e) { e = e || 'L'; return Math.floor(rawModules(v) / 8) - ECC_PER_BLOCK[e][v] * NUM_BLOCKS[e][v]; }
 
   // Arithmetic in GF(2^8) with the QR polynomial 0x11D.
   function gfMul(x, y) { var z = 0; for (var i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z & 255; }
@@ -43,27 +55,27 @@
     return out;
   }
 
-  function pickVersion(bytes) {
+  function pickVersion(bytes, e) {
     for (var v = 1; v <= MAX_VERSION; v++) {
       var bits = 4 + (v < 10 ? 8 : 16) + bytes.length * 8;
-      if (Math.ceil(bits / 8) <= dataCodewords(v)) return v;
+      if (Math.ceil(bits / 8) <= dataCodewords(v, e)) return v;
     }
     return 0;
   }
 
-  function buildCodewords(bytes, v) {
+  function buildCodewords(bytes, v, e) {
     var bits = [];
     function put(val, len) { for (var i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); }
     put(4, 4); put(bytes.length, v < 10 ? 8 : 16);
     bytes.forEach(function (b) { put(b, 8); });
-    var cap = dataCodewords(v) * 8;
+    var cap = dataCodewords(v, e) * 8;
     put(0, Math.min(4, cap - bits.length));
     while (bits.length % 8) bits.push(0);
     for (var pad = 0xEC; bits.length < cap; pad ^= 0xEC ^ 0x11) put(pad, 8);
     var data = [];
     for (var i = 0; i < bits.length; i += 8) { var b = 0; for (var j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; data.push(b); }
     // split into blocks, add error correction, interleave
-    var nb = NUM_BLOCKS[v], eccLen = ECC_PER_BLOCK[v], raw = Math.floor(rawModules(v) / 8);
+    var nb = NUM_BLOCKS[e][v], eccLen = ECC_PER_BLOCK[e][v], raw = Math.floor(rawModules(v) / 8);
     var shortCount = nb - raw % nb, shortLen = Math.floor(raw / nb), blocks = [], div = rsDivisor(eccLen), k = 0;
     for (var n = 0; n < nb; n++) {
       var dat = data.slice(k, k + shortLen - eccLen + (n < shortCount ? 0 : 1)); k += dat.length;
@@ -78,7 +90,7 @@
     return out;
   }
 
-  function build(codewords, v) {
+  function build(codewords, v, e) {
     var size = v * 4 + 17, mod = [], fn = [];
     for (var i = 0; i < size; i++) { mod.push(new Array(size).fill(false)); fn.push(new Array(size).fill(false)); }
     function setFn(x, y, dark) { mod[y][x] = dark; fn[y][x] = true; }
@@ -101,7 +113,7 @@
     }
     function bit(x, n) { return ((x >>> n) & 1) !== 0; }
     function formatBits(mask) {
-      var data = (1 << 3) | mask, rem = data;   // level L = 01
+      var data = (FORMAT_BITS[e] << 3) | mask, rem = data;
       for (var q = 0; q < 10; q++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
       var bits = ((data << 10) | rem) ^ 0x5412, j;
       for (j = 0; j <= 5; j++) setFn(8, j, bit(bits, j));
@@ -182,14 +194,20 @@
   }
 
   // Returns a square array of rows (true = dark module), or null when the text is too long.
-  function matrix(text) {
-    var bytes = utf8(text), v = pickVersion(bytes);
+  // opts.ecc is the error-correction level: 'L' (default, smallest), 'M', 'Q' or 'H' (survives about 30% damage, so a logo can sit in the middle).
+  function matrix(text, opts) {
+    var e = (opts && opts.ecc) || 'L';
+    if (!ECC_PER_BLOCK[e]) return null;
+    var bytes = utf8(text), v = pickVersion(bytes, e);
     if (!v) return null;
-    return build(buildCodewords(bytes, v), v);
+    return build(buildCodewords(bytes, v, e), v, e);
   }
   // SVG markup with a four-module quiet zone, drawn as one path so it stays small.
-  function svg(text, px) {
-    var m = matrix(text); if (!m) return '';
+  // opts.logo = { inner: '<svg markup of the logo, drawn in a 0 0 100 100 box>', ratio: 0.3 } puts a logo in the middle on a white
+  // square; use it with ecc 'H' only. ratio is the logo's side as a share of the code's width (capped at 0.32).
+  function svg(text, px, opts) {
+    opts = opts || {};
+    var m = matrix(text, opts); if (!m) return '';
     var n = m.length, q = 4, d = '';
     for (var y = 0; y < n; y++) {
       var x = 0;
@@ -199,8 +217,15 @@
         d += 'M' + (s + q) + ' ' + (y + q) + 'h' + (x - s) + 'v1h-' + (x - s) + 'z';
       }
     }
-    var t = n + q * 2;
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + t + ' ' + t + '" width="' + (px || 240) + '" height="' + (px || 240) + '" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="' + t + '" height="' + t + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+    var t = n + q * 2, logo = '';
+    if (opts.logo && opts.logo.inner && opts.ecc === 'H') {
+      var ratio = Math.min(0.32, Math.max(0.1, Number(opts.logo.ratio) || 0.3));
+      var side = Math.round(n * ratio); if ((n - side) % 2) side += 1;          // keep the logo centered on the module grid
+      var pad = 1, lo = q + (n - side) / 2;
+      logo = '<rect x="' + (lo - pad) + '" y="' + (lo - pad) + '" width="' + (side + 2 * pad) + '" height="' + (side + 2 * pad) + '" rx="1.5" fill="#fff"/>' +
+        '<svg x="' + lo + '" y="' + lo + '" width="' + side + '" height="' + side + '" viewBox="0 0 100 100">' + opts.logo.inner + '</svg>';
+    }
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + t + ' ' + t + '" width="' + (px || 240) + '" height="' + (px || 240) + '" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="' + t + '" height="' + t + '" fill="#fff"/><path d="' + d + '" fill="#000"/>' + logo + '</svg>';
   }
   return { matrix: matrix, svg: svg, MAX_BYTES: dataCodewords(MAX_VERSION) - 3 };
 });
