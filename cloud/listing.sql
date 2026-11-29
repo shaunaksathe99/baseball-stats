@@ -10,3 +10,5 @@ create table if not exists public.listing_rate (
 create index if not exists listing_rate_ip_at on public.listing_rate (ip_hash, at);
 create index if not exists listing_rate_at on public.listing_rate (at);
 alter table public.listing_rate enable row level security;
+-- The listing-request function runs as service_role; newer Supabase projects do not grant that role access to new tables automatically.
+grant select, insert, delete on public.listing_rate to service_role;

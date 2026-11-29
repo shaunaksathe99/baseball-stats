@@ -97,7 +97,7 @@ The app sends two tiny anonymous counts, so you can see where usage comes from w
 
 1. **SQL.** SQL Editor -> New query, paste all of `cloud/usage.sql`, Run. (Tables: `usage_counts`, `usage_rollup`; views: `usage_totals`, `usage_by_source`, `usage_by_state`, `usage_places_raw`; function: `usage_report`.)
 2. **Deploy.** `supabase functions deploy usage-count --no-verify-jwt` (same CLI login and link as the listing function). No secrets are needed. Optional: `DAILY_CAP` (default 20000 counts a day) and `ALLOWED_ORIGINS`.
-3. **Test.** Open the live site in a fresh browser profile, then SQL Editor: `select * from public.usage_totals;`. Open `https://diary.plate450.com/?s=test-link` and check `select * from public.usage_by_source;`.
+3. **Test.** Open the live site in a fresh browser profile, then SQL Editor: `select * from public.usage_totals;`. The count is sent once per day per device, so use a new private window (close all other private windows first, they share storage). If the function's Logs show `permission denied for table usage_counts`, the `service_role` grants are missing: run the two `grant` lines near the top of `usage.sql` (and the one in `listing.sql` for the listing function). Open `https://diary.plate450.com/?s=test-link` and check `select * from public.usage_by_source;`.
 4. **Reading the numbers.**
    - Founders: `usage_totals` (lifetime, last 30, 60, 90 days), `usage_by_source`, `usage_by_state`, `usage_places_raw` (raw city / ZIP, never share this one).
    - Anything shared with partners, funders or a buyer: `select * from public.usage_report(90);` It shows a city or ZIP only when at least 5 counts are behind it and folds smaller places into the state. The floor counts events, not unique devices, because there is no device identifier. Do not share overlapping periods that would let someone subtract a small place out.
@@ -127,7 +127,7 @@ When the Terms change in a meaningful way, `TERMS_V` in `js/app.js` goes up by o
 
 Do these in order. Nothing here changes what visitors see until the matching site build is live.
 
-1. **SQL.** Paste all of `cloud/v8.sql` and Run (after `schema.sql`, `usage.sql`, `metrics.sql` and `terms.sql`). It adds: `health_ping()` (used by the health function), the table `account_source` and `note_account_source()` (the league label of a new account, stored only if the account is under 15 minutes old and has none yet), the table `founders` and `founder_overview(days)` (totals only; floor of 5), and a grant so the purge function can run.
+1. **SQL.** Run these in this order, each pasted whole into SQL Editor: `schema.sql`, `usage.sql`, `metrics.sql`, `terms.sql`, and last `cloud/v8.sql` (it stops with a message naming any script you have not run yet). It adds: `health_ping()` (used by the health function), the table `account_source` and `note_account_source()` (the league label of a new account, stored only if the account is under 15 minutes old and has none yet), the table `founders` and `founder_overview(days)` (totals only; floor of 5), and a grant so the purge function can run.
 2. **Founders list.** Add each founder (use the email you sign in with): `insert into public.founders (email) values ('you@example.com');`. Anyone not on the list gets nothing back from `founder_overview`.
 3. **Deploy the functions.**
    - `supabase functions deploy health --no-verify-jwt` (the site calls it only when a sync fails, to tell "Sync hit a snag" from "Sync is down". It returns `{"ok":true}` and no data.)

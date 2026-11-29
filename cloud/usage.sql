@@ -16,6 +16,8 @@ create table if not exists public.usage_counts (
 create index if not exists usage_counts_day on public.usage_counts (day);
 alter table public.usage_counts enable row level security;
 revoke all on public.usage_counts from anon, authenticated;
+-- The usage-count and usage-purge functions run as service_role. Newer Supabase projects do not give that role access to new tables automatically.
+grant select, insert, delete on public.usage_counts to service_role;
 
 -- Totals kept after the 12-month raw rows are deleted: state level only, no city or ZIP.
 create table if not exists public.usage_rollup (
@@ -28,6 +30,7 @@ create table if not exists public.usage_rollup (
 );
 alter table public.usage_rollup enable row level security;
 revoke all on public.usage_rollup from anon, authenticated;
+grant select, insert, update on public.usage_rollup to service_role;
 
 -- 1) Headline totals: lifetime and last 30 / 60 / 90 days, per event. (Lifetime includes rolled-up totals.)
 create or replace view public.usage_totals as
