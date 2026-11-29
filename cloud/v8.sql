@@ -2,6 +2,17 @@
 -- metrics.sql and terms.sql. Safe to run again. Nothing here is reachable from the site's public key except the two
 -- sign-in-only functions (note_account_source, founder_overview), and founder_overview refuses anyone not on the founders list.
 
+-- ---------- 0. Prerequisites: stop early with a clear message if an earlier script has not been run ----------
+do $$
+declare missing text := '';
+begin
+  if to_regclass('public.diaries') is null then missing := missing || ' schema.sql'; end if;
+  if to_regclass('public.usage_counts') is null then missing := missing || ' usage.sql'; end if;
+  if to_regclass('public.account_last_game') is null then missing := missing || ' metrics.sql'; end if;
+  if to_regclass('public.terms_acceptances') is null then missing := missing || ' terms.sql'; end if;
+  if missing <> '' then raise exception 'Run these first, in this order (schema.sql, usage.sql, metrics.sql, terms.sql). Missing:%', missing; end if;
+end $$;
+
 -- ---------- 1. Health check target (used by the "health" function; no data at all) ----------
 create or replace function public.health_ping() returns boolean language sql stable as $$ select true $$;
 revoke all on function public.health_ping() from public, anon, authenticated;
