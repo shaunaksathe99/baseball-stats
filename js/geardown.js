@@ -489,7 +489,7 @@
     /* ----- entry points on other screens ----- */
     function gearRow() {
       var v = visible(); if (!v.entry) return '';
-      return '<a class="card door" href="#geardown">' + (ART ? '<img class="door-img" src="img/geardown-board-sm.webp" width="144" height="144" alt="" aria-hidden="true">' : '<span class="door-ico" aria-hidden="true">&#9918;</span>') + '<span class="door-txt"><b>GearDown <span class="gd-new">New</span></b><span class="muted small">Find their gear. Throw strikes.</span></span><span class="door-go" aria-hidden="true">&rsaquo;</span></a>';
+      return '<a class="card door" href="#geardown">' + (ART ? '<img class="door-img" src="img/geardown-board-sm.webp" width="144" height="144" alt="" aria-hidden="true">' : '<span class="door-ico" aria-hidden="true">&#9918;</span>') + '<span class="door-txt"><b>GearDown</b><span class="muted small">Find their gear. Throw strikes.</span></span><span class="door-go" aria-hidden="true">&rsaquo;</span></a>';
     }
     A.ext.gearRow = gearRow;
     A.ext.gearOn = function () { return mode() === 'on'; };
