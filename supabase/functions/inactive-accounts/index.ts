@@ -5,7 +5,7 @@
 // Secrets:  RESEND_API_KEY, CRON_SECRET (any long random text; the scheduler sends it in the x-cron-secret header)
 //           INACTIVE_FROM  optional, default "Plate 450 Diary <no-reply@mail.plate450.com>"
 //           HEARTBEAT_INACTIVE_URL  optional: a heartbeat-monitor address (for example from Healthchecks.io), pinged after each good run so you are alerted if the daily run stops
-// Schedule it once a day (see cloud/SETUP.md). Nothing here is reachable without the secret.
+// It also runs the GearDown purge (public.gd_purge). Schedule it once a day (see cloud/SETUP.md). Nothing here is reachable without the secret.
 
 const env = (k: string, d = '') => Deno.env.get(k) ?? d;
 
@@ -22,6 +22,8 @@ async function rpc(name: string, args: Record<string, unknown> = {}) {
 Deno.serve(async (req: Request) => {
   const secret = env('CRON_SECRET');
   if (!secret || req.headers.get('x-cron-secret') !== secret) return new Response('no', { status: 403 });
+  // GearDown housekeeping: deletes games 7 days after their last move. Best effort (it does nothing until cloud/geardown.sql has been run).
+  try { await rpc('gd_purge'); } catch (e) { console.error('gd_purge', String(e)); }
   const key = env('RESEND_API_KEY');
   if (!key) return new Response('config', { status: 500 });
   let warned = 0, deleted = 0;

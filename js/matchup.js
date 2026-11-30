@@ -39,6 +39,7 @@
       '<p class="muted">See how much you have grown, or send a friend a few of your numbers and see how you stack up. Everything stays on your device.</p></section>' +
       door('level', '📈', 'Level Up', 'Me vs. me. Compare any two stretches of your own season or career.') +
       door('invite', '✉️', 'Invite a Friend', 'Pick 3 to 5 stats and send a link, image or QR code.') +
+      (A.ext.gearRow ? A.ext.gearRow() : '') +
       door('friends', '👥', 'My friends', n ? n + ' of ' + M.MAX_FRIENDS + ' saved on this device' : 'Friends you save show up here for easy comparing.') +
       A.footer();
   }

@@ -126,8 +126,11 @@ html[data-theme=light] .brand .logo-light { display: block; } html[data-theme=li
 .who {
   background: var(--card); color: var(--chalk); border: 1px solid var(--line);
   border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 0.9rem; font-weight: 600;
-  max-width: 38%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  max-width: 38%; white-space: nowrap; overflow: hidden; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 10px; min-width: 0;
 }
+.who-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.who-caret { flex: none; width: 9px; height: 9px; border-right: 3px solid currentColor; border-bottom: 3px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); border-radius: 1px; }
 .progress { margin-top: 10px; }
 .bar { height: 8px; border-radius: 999px; background: var(--card); overflow: hidden; border: 1px solid var(--line); }
 .bar span { display: block; height: 100%; width: 0; background: var(--gold-bg); transition: width 0.4s; }
@@ -770,3 +773,49 @@ html.tour-lock, html.tour-lock body { overflow: hidden; }
 html.demo::before{content:"";position:fixed;top:0;left:0;right:0;height:5px;background:#EF9F27;z-index:2147483000;pointer-events:none}
 /* While the tour runs, leave room under short screens so any target can scroll up above the tour card. */
 html.tour-lock body{padding-bottom:min(62vh,440px)}
+
+/* ---------- GearDown ---------- */
+.gd-board { display: grid; grid-template-columns: 1.5rem repeat(6, minmax(0, 1fr)); gap: 4px; max-width: 400px; margin: 10px auto; align-items: center; }
+.gd-h { text-align: center; font-size: 0.72rem; font-weight: 700; color: var(--muted); }
+.gd-cell { appearance: none; aspect-ratio: 1; min-width: 0; min-height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; font: 700 1.05rem var(--body); border-radius: 8px; border: 1.5px solid var(--line2); background: var(--card2); color: var(--chalk); }
+button.gd-cell { cursor: pointer; }
+button.gd-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
+.gd-cell.hit { border: 2.5px solid var(--bad); color: var(--bad); }
+.gd-cell.ball { color: var(--muted); font-size: 1.3rem; }
+.gd-cell.gear { background: var(--gold-bg); border-color: var(--gold-bg); color: var(--clay-ink); }
+.gd-cell.gear.hit { background: var(--card2); border: 2.5px solid var(--bad); color: var(--bad); }
+.gd-cell.sel { border: 3px solid var(--gold); background: var(--tint); }
+.gd-legend { text-align: center; }
+.gd-key { display: inline-block; min-width: 1.4em; text-align: center; font-weight: 700; }
+.gd-key.hit { color: var(--bad); } .gd-key.ball { color: var(--muted); }
+.gd-code { font: 700 2rem/1.1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.3em; text-align: center; margin: 12px 0; padding-left: 0.3em; }
+.gd-share { gap: 8px; flex-wrap: wrap; justify-content: center; }
+.gd-linkfield { margin-top: 12px; font-size: 0.8rem; }
+.gd-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.gd-list li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.gd-list li:last-child { border-bottom: 0; }
+.gd-status.mine { border-color: var(--gold); border-width: 2px; }
+.gd-home.mine { border-color: var(--gold); border-width: 2px; }
+.gd-pal { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.gd-piece { min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1.5px solid var(--line2); background: var(--card2); color: var(--chalk); font: 600 0.95rem var(--body); cursor: pointer; }
+.gd-piece.on { border-color: var(--gold); border-width: 3px; padding: 6.5px 12.5px; }
+.gd-piece.placed { opacity: 0.85; }
+.gd-tools { gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.gd-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.gd-tab { min-height: 40px; padding: 6px 14px; border-radius: 999px; border: 1.5px solid var(--line2); background: var(--card2); color: var(--chalk); font: 600 0.9rem var(--body); cursor: pointer; }
+.gd-tab.on { border-color: var(--gold); background: var(--gold-bg); color: var(--clay-ink); }
+.gd-count { border: 0; margin: 0 0 12px; padding: 0; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.gd-count legend { padding: 0; margin-bottom: 6px; float: left; width: 100%; }
+.gd-radio { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 1.5px solid var(--line2); border-radius: 10px; font-weight: 700; cursor: pointer; }
+.gd-games { list-style: none; margin: 0 0 8px; padding: 0; }
+.gd-gl { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); text-decoration: none; color: inherit; min-height: 44px; }
+.gd-games li:last-child .gd-gl { border-bottom: 0; }
+.gd-new { display: inline-block; font-size: 0.65rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; background: var(--gold-bg); color: var(--clay-ink); border-radius: 999px; padding: 2px 8px; margin-left: 6px; vertical-align: middle; }
+.gd-how summary { cursor: pointer; font-weight: 700; min-height: 40px; display: flex; align-items: center; }
+.gd-foot { text-align: center; }
+#gd-ts { margin: 8px 0; }
+@media (max-width: 360px) { .gd-code { font-size: 1.6rem; } }
+
+/* GearDown artwork */
+.gd-art { display: block; width: 100%; max-width: 300px; height: auto; margin: 0 auto 12px; border-radius: 14px; }
+.door-img { width: 44px; height: 44px; border-radius: 10px; flex: none; object-fit: cover; }
