@@ -285,38 +285,50 @@
     function noteBox() { var h = ui.note ? '<p class="notice" role="status">' + esc(ui.note) + '</p>' : ''; ui.note = ''; return h; }
 
     // One 6x6 board. cell(c) returns { cls, sym, label }; when `act` is set the cells are buttons.
-    function board(cell, act, title) {
-      var h = '<div class="gd-board" role="group" aria-label="' + esc(title || 'Board') + '"><span class="gd-h"></span>';
-      for (var c = 0; c < SIZE; c++) h += '<span class="gd-h" aria-hidden="true">' + COLS.charAt(c) + '</span>';
+    function at(r, c) { return ' style="grid-row:' + r + ';grid-column:' + c + '"'; }
+    // Each hidden piece is one picture on a plain tile laid across its squares (across or down), under the squares so strike marks stay on top.
+    function pieceArt(pieces) {
+      return (pieces || []).map(function (p) {
+        var pc = pieceByKey(p.k); if (!pc || !p.cells || !p.cells.length) return '';
+        var a = p.cells[0], z = p.cells[p.cells.length - 1], down = p.cells.length > 1 && p.cells[1] - a === SIZE;
+        var r1 = Math.floor(a / SIZE) + 2, c1 = (a % SIZE) + 2, r2 = Math.floor(z / SIZE) + 2, c2 = (z % SIZE) + 2;
+        return '<span class="gd-pc ' + (down ? 'v' : 'h') + '" aria-hidden="true" style="grid-row:' + r1 + '/' + (r2 + 1) + ';grid-column:' + c1 + '/' + (c2 + 1) + '"><img src="img/gd-' + pc.k + '-' + (down ? 'v' : 'h') + '.webp" alt="" draggable="false"></span>';
+      }).join('');
+    }
+    function board(cell, act, title, pieces) {
+      var h = '<div class="gd-board" role="group" aria-label="' + esc(title || 'Board') + '"><span class="gd-h"' + at(1, 1) + '></span>';
+      for (var c = 0; c < SIZE; c++) h += '<span class="gd-h" aria-hidden="true"' + at(1, c + 2) + '>' + COLS.charAt(c) + '</span>';
+      h += pieceArt(pieces);
       for (var r = 0; r < SIZE; r++) {
-        h += '<span class="gd-h" aria-hidden="true">' + (r + 1) + '</span>';
+        h += '<span class="gd-h" aria-hidden="true"' + at(r + 2, 1) + '>' + (r + 1) + '</span>';
         for (var q = 0; q < SIZE; q++) {
           var i = r * SIZE + q, o = cell(i), lab = cellName(i) + (o.label ? ', ' + o.label : '');
-          h += act ? '<button type="button" class="gd-cell ' + esc(o.cls) + '" data-action="' + act + '" data-cell="' + i + '" aria-label="' + esc(lab) + '"' + (o.pressed ? ' aria-pressed="true"' : '') + '>' + o.sym + '</button>'
-            : '<span class="gd-cell ' + esc(o.cls) + '" role="img" aria-label="' + esc(lab) + '">' + o.sym + '</span>';
+          h += act ? '<button type="button" class="gd-cell ' + esc(o.cls) + '"' + at(r + 2, q + 2) + ' data-action="' + act + '" data-cell="' + i + '" aria-label="' + esc(lab) + '"' + (o.pressed ? ' aria-pressed="true"' : '') + '>' + o.sym + '</button>'
+            : '<span class="gd-cell ' + esc(o.cls) + '"' + at(r + 2, q + 2) + ' role="img" aria-label="' + esc(lab) + '">' + o.sym + '</span>';
         }
       }
       return h + '</div>';
     }
+    var BALL = '<img class="gd-ball" src="img/gd-ball.webp" alt="" draggable="false">';
     function gearAt(pieces) { var m = {}; (pieces || []).forEach(function (p) { var pc = pieceByKey(p.k); p.cells.forEach(function (c) { m[c] = pc; }); }); return m; }
     // Shows where pitches landed: ✕ for a strike, a dot for a ball.
     function pitchCell(mark, sel) {
-      if (mark) return mark.hit ? { cls: 'hit', sym: '&#10005;', label: 'strike' } : { cls: 'ball', sym: '&bull;', label: 'ball' };
+      if (mark) return mark.hit ? { cls: 'hit', sym: '&#10005;', label: 'strike' } : { cls: 'ball', sym: BALL, label: 'ball' };
       return { cls: sel ? 'sel' : '', sym: '', label: sel ? 'selected' : '', pressed: !!sel };
     }
     function ownCell(gear, mark, c) {
       var pc = gear[c];
       if (mark && mark.hit) return { cls: 'gear hit', sym: '&#10005;', label: (pc ? pc.n : 'gear') + ', found' };
-      if (mark) return { cls: 'ball', sym: '&bull;', label: 'ball' };
-      if (pc) return { cls: 'gear', sym: pc.ch, label: pc.n };
+      if (mark) return { cls: 'ball', sym: BALL, label: 'ball' };
+      if (pc) return { cls: 'gear', sym: '', label: pc.n };
       return { cls: '', sym: '', label: '' };
     }
-    function legend() { return '<p class="hint gd-legend"><span class="gd-key hit">&#10005;</span> Strike &nbsp; <span class="gd-key ball">&bull;</span> Ball</p>'; }
+    function legend() { return '<p class="hint gd-legend"><span class="gd-key hit">&#10005;</span> Strike &nbsp; <span class="gd-key ball">' + BALL + '</span> Ball</p>'; }
 
     function statusCard(g) {
       var tone = g.status === 'playing' ? (isMyTurn(g) ? 'mine' : '') : g.status === 'done' ? (g.winner === g.you ? 'mine' : '') : '';
       var me = playerAt(g, g.you);
-      var h = '<section class="card gd-status ' + tone + '"><p class="eyebrow">GearDown &middot; game ' + esc(g.code) + '</p><h2>' + esc(headline(g)) + '</h2>' +
+      var h = '<section class="card gd-status ' + tone + '" data-gd="status"><p class="eyebrow">GearDown &middot; game ' + esc(g.code) + '</p><h2>' + esc(headline(g)) + '</h2>' +
         '<p class="muted small">You are the <b>' + esc(me ? me.pos : '') + '</b>. ' + (g.seats > 2 ? 'Everyone is shown only as a position.' : 'Your friend is shown only as a position.') + '</p>';
       if (g.status === 'playing' && !isMyTurn(g) && g.turnSince) h += '<p class="hint">' + esc(rainText(g.turnSince, Date.now())) + '</p>';
       if (g.status === 'playing' && isMyTurn(g) && g.turnSince) h += '<p class="hint">' + esc(rainText(g.turnSince, Date.now())) + '</p>';
@@ -339,17 +351,17 @@
       if (me && me.ready) {
         var gear = gearAt(me.board);
         return '<section class="card"><h3>Your gear is hidden</h3><p class="muted small">Waiting for ' + g.players.filter(function (p) { return !p.ready; }).length + ' more to hide theirs. The game starts when everyone is ready.</p>' +
-          board(function (c) { return ownCell(gear, null, c); }, '', 'Your hidden gear') + '</section>';
+          board(function (c) { return ownCell(gear, null, c); }, '', 'Your hidden gear', me.board) + '</section>';
       }
       var pl = ui.place, gearNow = gearAt(pl.pieces), done = boardComplete(pl.pieces);
       var pal = PIECES.map(function (p) {
         var placed = pl.pieces.some(function (x) { return x.k === p.k; });
-        return '<button type="button" class="gd-piece' + (pl.active === p.k ? ' on' : '') + (placed ? ' placed' : '') + '" data-action="gd-piece" data-k="' + p.k + '" aria-pressed="' + (pl.active === p.k) + '">' + esc(p.n) + ' (' + p.len + ')' + (placed ? ' &#10003;' : '') + '</button>';
+        return '<button type="button" class="gd-piece' + (pl.active === p.k ? ' on' : '') + (placed ? ' placed' : '') + '" data-action="gd-piece" data-k="' + p.k + '" aria-pressed="' + (pl.active === p.k) + '"><img class="gd-picon" src="img/gd-' + p.k + '-h.webp" alt="" draggable="false"> ' + esc(p.n) + ' (' + p.len + ')' + (placed ? ' &#10003;' : '') + '</button>';
       }).join('');
       return '<section class="card"><h3>Hide your gear</h3><p class="muted small">Pick a piece, then tap the board where its first square goes. Nobody sees your board, not even us, until the game ends.</p>' +
         '<div class="gd-pal">' + pal + '</div><div class="row gd-tools"><button type="button" class="btn ghost small" data-action="gd-orient" aria-pressed="' + pl.down + '">' + (pl.down ? 'Going down &#8595;' : 'Going across &#8594;') + '</button>' +
         '<button type="button" class="btn ghost small" data-action="gd-shuffle">Shuffle</button><button type="button" class="btn ghost small" data-action="gd-clear">Start over</button></div>' +
-        board(function (c) { return ownCell(gearNow, null, c); }, 'gd-place', 'Your board') +
+        board(function (c) { return ownCell(gearNow, null, c); }, 'gd-place', 'Your board', pl.pieces) +
         '<button class="btn block" data-action="gd-ready"' + (done && !ui.busy ? '' : ' disabled') + ' style="margin-top:12px">' + (done ? 'Ready' : 'Place all 3 pieces') + '</button></section>';
     }
     function playView(g) {
@@ -358,15 +370,15 @@
       if (ui.target == null || !foes.some(function (p) { return p.seat === ui.target; })) ui.target = foes.length ? foes[0].seat : null;
       if (ui.target != null) {
         var tp = playerAt(g, ui.target), marks = marksFor(g, ui.target);
-        h += '<section class="card"><h3>' + (mine ? 'Your pitch' : 'Their board') + '</h3>';
+        h += '<section class="card" data-gd="pitch"><h3>' + (mine ? 'Your pitch' : 'Their board') + '</h3>';
         if (foes.length > 1) h += '<div class="gd-tabs" role="tablist">' + foes.map(function (p) { return '<button type="button" class="gd-tab' + (p.seat === ui.target ? ' on' : '') + '" role="tab" aria-selected="' + (p.seat === ui.target) + '" data-action="gd-target" data-seat="' + p.seat + '">' + esc(p.pos) + '</button>'; }).join('') + '</div>';
         h += '<p class="muted small">' + esc(tp.pos) + '&rsquo;s board: ' + foundCells(g, tp.seat) + ' of 7 gear squares found.</p>' +
           board(function (c) { return pitchCell(marks[c], mine && ui.cell === c && !marks[c]); }, mine ? 'gd-cell' : '', tp.pos + "'s board") + legend() +
-          '<button class="btn block" data-action="gd-pitch"' + (mine && ui.cell != null && !ui.busy ? '' : ' disabled') + '>' + (mine ? (ui.cell != null ? 'Pitch at ' + esc(cellName(ui.cell)) : 'Tap a square to pitch') : 'Waiting on ' + esc(posAt(g, g.turn))) + '</button></section>';
+          '<button class="btn block" data-gd="pitchbtn" data-action="gd-pitch"' + (mine && ui.cell != null && !ui.busy ? '' : ' disabled') + '>' + (mine ? (ui.cell != null ? 'Pitch at ' + esc(cellName(ui.cell)) : 'Tap a square to pitch') : 'Waiting on ' + esc(posAt(g, g.turn))) + '</button></section>';
       } else if (me && me.out) h += '<section class="card"><p class="muted">You are out. You can keep watching until the game ends.</p></section>';
       var gear = gearAt(me && me.board), mm = marksFor(g, g.you);
-      h += '<section class="card"><h3>Your gear</h3><p class="muted small">' + foundCells(g, g.you) + ' of 7 squares found by others.</p>' +
-        board(function (c) { return ownCell(gear, mm[c], c); }, '', 'Your gear with pitches') + '</section>';
+      h += '<section class="card" data-gd="gear"><h3>Your gear</h3><p class="muted small">' + foundCells(g, g.you) + ' of 7 squares found by others.</p>' +
+        board(function (c) { return ownCell(gear, mm[c], c); }, '', 'Your gear with pitches', me && me.board) + '</section>';
       var recent = g.pitches.slice(-5).reverse();
       if (recent.length) h += '<section class="card"><h3>Latest pitches</h3><ul class="gd-list">' + recent.map(function (p) {
         return '<li>' + esc(posAt(g, p.from)) + (p.from === g.you ? ' (you)' : '') + ' &rarr; ' + esc(posAt(g, p.to)) + (p.to === g.you ? ' (you)' : '') + ' &middot; ' + esc(cellName(p.cell)) + ' &middot; <b>' + (p.hit ? 'Strike' : 'Ball') + '</b>' + (p.sunk ? ' &middot; ' + esc(pieceByKey(p.sunk).n) + ' found' : '') + '</li>';
@@ -381,7 +393,7 @@
         (mode() !== 'on' ? '<p class="hint">New games are paused right now, so a rematch is not available.</p>' : '<p class="hint">A rematch keeps the same positions. Everyone hides their gear again.</p>') + '</section>';
       g.players.forEach(function (p) {
         var gear = gearAt(p.board), mm = marksFor(g, p.seat);
-        h += '<section class="card"><h3>' + esc(p.pos) + (p.seat === g.you ? ' (you)' : '') + '</h3>' + board(function (c) { return ownCell(gear, mm[c], c); }, '', p.pos + "'s gear") + '</section>';
+        h += '<section class="card"><h3>' + esc(p.pos) + (p.seat === g.you ? ' (you)' : '') + '</h3>' + board(function (c) { return ownCell(gear, mm[c], c); }, '', p.pos + "'s gear", p.board) + '</section>';
       });
       return h;
     }
@@ -412,6 +424,30 @@
         return '<li><a class="gd-gl" href="#geardown/g/' + esc(g.c) + '"><span><b>' + esc(s ? s.h : 'Open game') + '</b><span class="muted small"> ' + esc(s && s.pos ? 'You: ' + s.pos : '') + ' &middot; ' + esc(g.c) + '</span></span><span class="door-go" aria-hidden="true">&rsaquo;</span></a></li>';
       }).join('') + '</ul>';
     }
+    /* ----- the GearDown tour: an example game, never saved or sent ----- */
+    var TKEY = 'plate450.gd.tour';
+    function tourState() { try { var v = localStorage.getItem(TKEY); return v === 'done' || v === 'skipped' || v === 'started' ? v : ''; } catch (e) { return ''; } }
+    function demoGame(kind) {
+      var mine = [{ k: 'bat', cells: [6, 7, 8] }, { k: 'glove', cells: [3, 9] }, { k: 'helmet', cells: [28, 29] }];
+      var g = { code: 'EXAMPLE', size: SIZE, status: 'playing', ver: 1, seats: 2, turn: 0, winner: null, turnSince: new Date(Date.now() - 3600000).toISOString(), createdAt: null, you: 0,
+        players: [{ seat: 0, pos: 'Catcher', ready: true, out: false, skips: 0, board: mine }, { seat: 1, pos: 'Shortstop', ready: true, out: false, skips: 0, board: null }],
+        pitches: [{ n: 1, from: 0, to: 1, cell: 14, hit: false, sunk: null }, { n: 2, from: 1, to: 0, cell: 20, hit: false, sunk: null }, { n: 3, from: 0, to: 1, cell: 15, hit: true, sunk: null }, { n: 4, from: 1, to: 0, cell: 7, hit: true, sunk: null }, { n: 5, from: 0, to: 1, cell: 16, hit: true, sunk: 'glove' }] };
+      if (kind === 'done') { g.status = 'done'; g.turn = null; g.winner = 0; g.turnSince = null; g.players[1].out = true; }
+      return g;
+    }
+    function demoView(kind) {
+      var h = '<p class="notice" role="status">This is an example game. Nothing is started or sent.</p>', g = demoGame(kind);
+      if (kind === 'hide') {
+        var gear = gearAt(g.players[0].board);
+        var pal = PIECES.map(function (p) { return '<span class="gd-piece placed"><img class="gd-picon" src="img/gd-' + p.k + '-h.webp" alt="" draggable="false"> ' + esc(p.n) + ' (' + p.len + ') &#10003;</span>'; }).join('');
+        return h + '<section class="card" data-gd="hide"><h3>Hide your gear</h3><p class="muted small">Pick a piece, then tap the board where its first square goes. Nobody sees your board until the game ends.</p><div class="gd-pal">' + pal + '</div>' +
+          board(function (c) { return ownCell(gear, null, c); }, '', 'Your board', g.players[0].board) + '</section>' + A.footer();
+      }
+      var save = { t: ui.target, c: ui.cell, b: ui.busy };
+      ui.target = 1; ui.cell = kind === 'pitch' ? 21 : null; ui.busy = false;
+      try { h += statusCard(g) + (kind === 'done' ? '' : playView(g)); } finally { ui.target = save.t; ui.cell = save.c; ui.busy = save.b; }
+      return h + A.footer();
+    }
     /* Artwork (AI-generated by the founders; see counsel notes). Set ART to false to drop it everywhere. */
     var ART = true;
     function artHero() { return ART ? '<img class="gd-art" src="img/geardown-board.webp" width="720" height="720" alt="A 6 by 6 game board with a bat, glove and helmet hidden among strike and ball marks" decoding="async">' : ''; }
@@ -422,6 +458,7 @@
         '<p class="muted">A hidden-gear game for 2 to 4 friends. Hide a Bat, a Glove and a Helmet on a 6x6 board, then take turns pitching at your friends&rsquo; boards. Find all their gear to win.</p>' +
         '<p class="muted small">Everyone is shown only as a baseball or softball position, like Catcher or Shortstop. No chat, no names, no photos. It never touches your stats.</p></section>';
       h += errBox() + noteBox();
+      if (!tourState()) h += '<section class="card gd-tourask"><h3>New to GearDown?</h3><p class="muted small">Take a one-minute tour of how a game works. It uses an example, so nothing is started or sent.</p><div class="row"><button class="btn" data-action="tour-gd">Take the tour</button><button class="btn ghost" data-action="gd-tour-no">Not now</button></div></section>';
       var active = activeGames(readStore()).length;
       if (v.newGames) {
         h += '<section class="card"><h3>Start a game</h3><p class="muted small">' + esc(NOTE_INVITE) + '</p><form data-form="gd-new" novalidate><fieldset class="gd-count"><legend class="muted small">How many players, including you?</legend>' +
@@ -431,7 +468,7 @@
           '<section class="card"><h3>Join with a code</h3><form data-form="gd-code" novalidate><div class="field"><label for="gd-join">Game code</label><input type="text" id="gd-join" name="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234"></div><button class="btn block" type="submit"' + (ui.busy ? ' disabled' : '') + '>Join</button></form></section>';
       }
       h += '<section class="card"><h3>My games</h3>' + gameRows() + '<p class="hint">A game belongs to the browser it was started in, up to ' + MAX_ACTIVE + ' at a time. Clearing your browser data or switching phones leaves a game behind. A game with no move for 7 days is deleted.</p></section>';
-      h += '<section class="card"><details class="gd-how"><summary>How to play</summary><ol class="steps"><li>The host starts a game and shares the code, link or QR once.</li><li>Everyone hides a Bat (3 squares), a Glove (2) and a Helmet (2).</li><li>On your turn, pick a friend and a square, then pitch. You see Strike or Ball at once.</li><li>One pitch per turn, even after a strike.</li><li>When all of someone&rsquo;s gear is found, they are out. The last player left wins.</li><li>If a turn waits 2 days, it is skipped. Three skips and that player forfeits.</li></ol></details></section>';
+      h += '<section class="card"><details class="gd-how"><summary>How to play</summary><ol class="steps"><li>The host starts a game and shares the code, link or QR once.</li><li>Everyone hides a Bat (3 squares), a Glove (2) and a Helmet (2).</li><li>On your turn, pick a friend and a square, then pitch. You see Strike or Ball at once.</li><li>One pitch per turn, even after a strike.</li><li>When all of someone&rsquo;s gear is found, they are out. The last player left wins.</li><li>If a turn waits 2 days, it is skipped. Three skips and that player forfeits.</li></ol><button type="button" class="btn ghost small" data-action="tour-gd">Watch the tour</button></details></section>';
       return h + A.footer();
     }
     function joinView(code) {
@@ -443,6 +480,7 @@
     }
     A.ext.views.geardown = function (p, sub) {
       sub = sub || []; var s = sub[0] || '';
+      if (s === 'tour') return A.ext.gdTour && A.ext.gdTour.on ? demoView(A.ext.gdTour.demo) : hubView();
       if (s === 'g') { var c = cleanCode(sub[1]); return c ? gameView(c) : hubView(); }
       if (s === 'join') { var j = cleanCode(sub[1]); return j ? joinView(j) : hubView(); }
       return hubView();
@@ -519,6 +557,7 @@
       });
     }
     X['gd-start'] = guard(function () { act({ a: 'start' }); });
+    X['gd-tour-no'] = guard(function () { try { if (!tourState()) localStorage.setItem(TKEY, 'skipped'); } catch (e) { /* ignore */ } rerender(); });
     X['gd-piece'] = guard(function (el) { if (pieceByKey(el.dataset.k)) { ui.place.active = el.dataset.k; rerender(); } });
     X['gd-orient'] = guard(function () { ui.place.down = !ui.place.down; rerender(); });
     X['gd-clear'] = guard(function () { ui.place.pieces = []; ui.place.active = 'bat'; rerender(); });

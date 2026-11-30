@@ -26,16 +26,39 @@
     { title: 'Pick your idol', text: 'Choose a favorite MLB or AUSL player for your wall, then jump to their stats.', route: 'home', need: 'player', sel: ['[data-tour="idol"]', '[data-tour="player"]'] }
   ];
 
+  /* One extra step, shown in the main tour only while GearDown is switched on. It goes right after "Match Up with a friend". */
+  var GEAR_STEP = { title: 'Play GearDown', text: 'A hidden-gear game for 2 to 4 invited friends. Hide a bat, glove and helmet, then take turns finding theirs. Tap it in Match Up to start.', route: 'matchup', sel: ['a.door[href="#geardown"]', '.card.door'], gear: true };
+  /* The separate GearDown tour. Every step shows the same example game screen (see demoView in geardown.js); nothing is started or sent. */
+  var GD_STEPS = [
+    { title: 'Welcome to GearDown', text: 'Find your friends’ hidden gear before they find yours. Here is how a game works. This is an example, so nothing is started.', route: 'geardown/tour', sel: ['[data-gd="status"]'] },
+    { title: 'Hide your gear', text: 'Everyone hides a Bat (3 squares), a Glove (2) and a Helmet (2) on their own board, across or down. Nobody else can see it.', route: 'geardown/tour', sel: ['[data-gd="hide"]'] },
+    { title: 'Take turns', text: 'When it says Your turn, you pitch. Turns go around the table, and everyone is shown only as a position, like Catcher or Shortstop.', route: 'geardown/tour', sel: ['[data-gd="status"]'] },
+    { title: 'Pitch at a friend', text: 'Pick a friend, tap a square on their board, then tap Pitch. You get one pitch a turn, even after a strike.', route: 'geardown/tour', sel: ['[data-gd="pitchbtn"]', '[data-gd="pitch"]'] },
+    { title: 'Strike or ball', text: 'A red X is a strike: you hit some gear. A baseball is a ball: that square is empty. Everyone in the game sees every pitch.', route: 'geardown/tour', sel: ['[data-gd="pitch"] .gd-board', '[data-gd="pitch"]'] },
+    { title: 'Your own board', text: 'Your board shows what friends have found. When all of a player’s gear is found, they are out.', route: 'geardown/tour', sel: ['[data-gd="gear"]'] },
+    { title: 'Last one in wins', text: 'Keep pitching until only one player is left. That player wins, and everyone’s gear is shown at the end.', route: 'geardown/tour', sel: ['[data-gd="status"]'] },
+    { title: 'Slow turns and safe play', text: 'If a turn waits 2 days it is skipped, and three skips and that player is out. Play only with friends you know, and ask a parent or guardian to send the invite.', route: 'geardown/tour', sel: ['[data-gd="status"]'] }
+  ];
+  /* GD_DEMO[i] says which example screen step i of the GearDown tour shows. */
+  var GD_DEMO = ['play', 'hide', 'play', 'pitch', 'marks', 'play', 'done', 'play'];
+  function stepsFor(track, gearOn) {
+    if (track === 'gd') return GD_STEPS;
+    if (!gearOn) return STEPS;
+    var out = STEPS.slice(), at = 0;
+    STEPS.forEach(function (st, k) { if (st.title === 'Match Up with a friend') at = k + 1; });
+    out.splice(at || STEPS.length, 0, GEAR_STEP); return out;
+  }
+
   /* How long a step stays up: slow enough for young readers (about 2 words a second plus time to look). */
-  function duration(i, pace) {
-    var s = STEPS[i]; if (!s) return 0;
+  function duration(i, pace, steps) {
+    var s = (steps || STEPS)[i]; if (!s) return 0;
     var words = String(s.text).split(/\s+/).filter(Boolean).length;
     return Math.round(Math.max(7000, words * 450 + 2500) * (pace === 1.5 ? 1.5 : 1));
   }
   /* Match Up shows the real comparison screen: with a sample friend while it is an example, otherwise the visitor's own friends list. */
   var SAMPLE_FRIEND = 'demo1abcd';
-  function routeFor(i, hasPlayer, flavor) {
-    var s = STEPS[i];
+  function routeFor(i, hasPlayer, flavor, steps) {
+    var s = (steps || STEPS)[i];
     if (s.need === 'match') return flavor ? 'matchup/friend/' + SAMPLE_FRIEND : 'matchup/friends';
     return (!hasPlayer && s.routeNo) ? s.routeNo : s.route;
   }
@@ -89,15 +112,16 @@
   }
   function needsCard(state) { var s = cleanState(state); return s !== 'done' && s !== 'skipped'; }
 
-  var K = 'plate450.tour', KP = 'plate450.tourpace';
-  function getState() { try { return cleanState(localStorage.getItem(K)); } catch (e) { return ''; } }
-  function setState(v) { try { localStorage.setItem(K, v); } catch (e) { /* ignore */ } }
+  var K = 'plate450.tour', KG = 'plate450.gd.tour', KP = 'plate450.tourpace';
+  function keyFor(track) { return track === 'gd' ? KG : K; }
+  function getState(track) { try { return cleanState(localStorage.getItem(keyFor(track))); } catch (e) { return ''; } }
+  function setState(v, track) { try { localStorage.setItem(keyFor(track), v); } catch (e) { /* ignore */ } }
   function getPace() { try { return localStorage.getItem(KP) === '1.5' ? 1.5 : 1; } catch (e) { return 1; } }
   function setPace(p) { try { localStorage.setItem(KP, p === 1.5 ? '1.5' : '1'); } catch (e) { /* ignore */ } }
 
   /* ---------- browser overlay ---------- */
   function boot(A) {
-    var doc = document, run = { on: false, i: 0, el: 0, playing: true, done: false, pace: 1, origin: '', timer: null, last: 0, ov: null };
+    var doc = document, run = { track: 'main', steps: STEPS, on: false, i: 0, el: 0, playing: true, done: false, pace: 1, origin: '', timer: null, last: 0, ov: null };
 
     function $(id) { return doc.getElementById(id); }
     function reduced() { try { return !!(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } }
@@ -119,7 +143,7 @@
         '<div class="tour-links"><button type="button" data-t="restart" id="t-restart">Restart tour</button><button type="button" data-t="skip" id="t-skip">Skip tour</button></div>' +
         '<div class="tour-pace"><span>Pace</span><button type="button" data-t="p1" id="t-p1">Normal</button><button type="button" data-t="p15" id="t-p15">Slower</button></div></div>';
       var dots = d.querySelector('#t-dots');
-      STEPS.forEach(function () { dots.appendChild(doc.createElement('span')); });
+      run.steps.forEach(function () { dots.appendChild(doc.createElement('span')); });
       d.addEventListener('click', onClick);
       return d;
     }
@@ -138,7 +162,7 @@
     function paintPace() { $('t-p1').className = run.pace === 1 ? 'on' : ''; $('t-p15').className = run.pace === 1.5 ? 'on' : ''; $('t-p1').setAttribute('aria-pressed', run.pace === 1); $('t-p15').setAttribute('aria-pressed', run.pace === 1.5); }
     function paintProgress() {
       if (run.done) return;
-      var d = duration(run.i, run.pace);
+      var d = duration(run.i, run.pace, run.steps);
       $('t-bar').style.width = Math.min(100, run.el / d * 100) + '%';
       $('t-next').textContent = run.playing ? 'Next step in ' + Math.max(0, Math.ceil((d - run.el) / 1000)) + ' seconds' : 'Paused';
     }
@@ -154,7 +178,7 @@
     function place() {
       if (!run.on || run.done) return;
       var hole = $('t-hole'), card = $('t-card'), shield = $('t-shield'); if (!hole) return;
-      var el = pick(STEPS[run.i].sel), vh = win.innerHeight;
+      var el = pick(run.steps[run.i].sel), vh = win.innerHeight;
       if (!el) { hole.hidden = true; shield.className = 'tour-shield dim'; card.setAttribute('data-pos', 'bottom'); return; }
       shield.className = 'tour-shield';
       var fixed = isFixed(el), r = el.getBoundingClientRect();
@@ -174,14 +198,14 @@
       hole.style.width = Math.max(0, Math.min(win.innerWidth - left - 2, r.width + pad * 2)) + 'px'; hole.style.height = Math.max(0, Math.min(vh - top - 2, r.height + pad * 2)) + 'px';
     }
     function show() {
-      var s = STEPS[run.i];
-      var st = $('t-step'); st.textContent = 'Step ' + (run.i + 1) + ' of ' + STEPS.length;
+      var s = run.steps[run.i];
+      var st = $('t-step'); st.textContent = 'Step ' + (run.i + 1) + ' of ' + run.steps.length;
       if (run.fl) { var ex = doc.createElement('span'); ex.className = 'tour-ex'; ex.textContent = 'Example'; st.appendChild(doc.createTextNode(' ')); st.appendChild(ex); }
       $('t-title').textContent = s.title; $('t-desc').textContent = s.text;
       var dots = $('t-dots').children;
       for (var k = 0; k < dots.length; k++) dots[k].className = k < run.i ? 'seen' : k === run.i ? 'now' : '';
-      $('t-nextb').innerHTML = run.i === STEPS.length - 1 ? 'Finish &rsaquo;' : 'Next &rsaquo;';
-      $('t-nextb').setAttribute('aria-label', run.i === STEPS.length - 1 ? 'Finish the tour' : 'Next step');
+      $('t-nextb').innerHTML = run.i === run.steps.length - 1 ? 'Finish &rsaquo;' : 'Next &rsaquo;';
+      $('t-nextb').setAttribute('aria-label', run.i === run.steps.length - 1 ? 'Finish the tour' : 'Next step');
       $('t-ctl').querySelector('[data-t="back"]').style.opacity = run.i === 0 ? '.5' : '1';
       run.el = 0; run.last = Date.now(); paintProgress();
     }
@@ -192,26 +216,29 @@
         A.demo.off();
         var p = A.player(), hf = false;
         try { var f = JSON.parse(localStorage.getItem('plate450.friends')); hf = Array.isArray(f) && f.length > 0; } catch (e0) { hf = false; }
-        fl = demoFlavor(STEPS[i].need, { hasPlayer: !!p, hasGames: !!(p && p.games && p.games.length), hasFriends: hf });
+        fl = demoFlavor(run.steps[i].need, { hasPlayer: !!p, hasGames: !!(p && p.games && p.games.length), hasFriends: hf });
         if (fl) { var seed = {}; seed['plate450.friends'] = JSON.stringify(sampleFriends(win.MatchCore)); A.demo.on(fl === 'full' ? sampleDb() : null, seed); }
       } catch (e) { try { A.demo.off(); } catch (e2) { /* ignore */ } fl = ''; }
+      if (run.track === 'gd') fl = 'gd';   /* the GearDown tour shows its own example screen */
       run.fl = fl; return fl;
     }
     function go(n) {
-      if (n >= STEPS.length) { finishScreen(); return; }
+      if (n >= run.steps.length) { finishScreen(); return; }
       if (n < 0) n = 0;
       run.i = n; applyDemo(n); show();
-      var want = routeFor(n, hasPlayer(), run.fl), cur = (location.hash || '#home').replace(/^#/, '') || 'home';
+      if (run.track === 'gd') A.ext.gdTour = { on: true, demo: GD_DEMO[n] || 'play' };
+      var want = run.track === 'gd' ? 'geardown/tour' : routeFor(n, hasPlayer(), run.fl, run.steps), cur = (location.hash || '#home').replace(/^#/, '') || 'home';
       if (cur !== want) location.hash = want; else A.render();
       /* Give the screen a moment to draw, then spotlight. Twice, because images and fonts can nudge the layout. */
       setTimeout(place, 80); setTimeout(place, 350);
     }
     function finishScreen() {
-      run.done = true; setState('done');
+      run.done = true; setState('done', run.track);
+      if (run.track === 'gd') A.ext.gdTour = { on: false };
       try { A.demo.off(); A.render(); } catch (e) { /* ignore */ }
       var hole = $('t-hole'); hole.hidden = true; $('t-shield').className = 'tour-shield dim';
-      $('t-step').textContent = 'All ' + STEPS.length + ' steps seen'; $('t-next').textContent = '';
-      $('t-title').textContent = 'Tour complete'; $('t-desc').textContent = 'Tap the ? at the top any time to see it again.';
+      $('t-step').textContent = 'All ' + run.steps.length + ' steps seen'; $('t-next').textContent = '';
+      $('t-title').textContent = 'Tour complete'; $('t-desc').textContent = run.track === 'gd' ? 'Open How to play on the GearDown screen any time to watch it again.' : 'Tap the ? at the top any time to see it again.';
       $('t-bar').style.width = '100%'; $('t-ctl').hidden = true; $('t-fin').hidden = false; $('t-skip').hidden = true; $('t-restart').hidden = true;
       $('t-card').setAttribute('data-pos', 'bottom');
       var b = $('t-fin').querySelector('button'); if (b) b.focus();
@@ -220,7 +247,7 @@
       if (!run.on || run.done || !run.playing) { run.last = Date.now(); return; }
       var now = Date.now(), dt = Math.min(250, Math.max(0, now - run.last)); run.last = now;
       run.el += dt;
-      if (run.el >= duration(run.i, run.pace)) go(run.i + 1); else paintProgress();
+      if (run.el >= duration(run.i, run.pace, run.steps)) go(run.i + 1); else paintProgress();
     }
     function onKey(e) {
       if (!run.on) return;
@@ -231,10 +258,12 @@
     function onHide() { if (run.on && !run.done && doc.hidden && run.playing) setPlay(false); }
     function onResize() { if (run.on) { place(); setTimeout(place, 250); } }
 
-    function start(again) {
+    function start(again, track) {
       if (!again && run.on) return;
       var wasOn = run.on;
       if (!wasOn) {
+        run.track = track === 'gd' ? 'gd' : 'main';
+        run.steps = stepsFor(run.track, !!(A.ext.gearOn && A.ext.gearOn()));
         run.origin = (location.hash || '#home');
         if (A.closeShare) { try { A.closeModal(); } catch (e) { /* ignore */ } }
         run.ov = build(); doc.body.appendChild(run.ov);
@@ -244,13 +273,14 @@
       }
       run.pace = getPace(); run.done = false; paintPace();
       $('t-ctl').hidden = false; $('t-fin').hidden = true; $('t-skip').hidden = false; $('t-restart').hidden = false;
-      if (getState() !== 'done') setState('started');
+      if (getState(run.track) !== 'done') setState('started', run.track);
       setPlay(true); go(0);
       var pb = $('t-pause'); if (pb) pb.focus();
     }
     function end(how) {
       if (!run.on) return;
-      if (how === 'skipped' && getState() !== 'done') setState('skipped');
+      if (how === 'skipped' && getState(run.track) !== 'done') setState('skipped', run.track);
+      A.ext.gdTour = { on: false };
       try { A.demo.off(); } catch (e0) { /* ignore */ }
       clearInterval(run.timer); run.timer = null; run.on = false;
       doc.removeEventListener('keydown', onKey); doc.removeEventListener('visibilitychange', onHide); win.removeEventListener('resize', onResize); win.removeEventListener('orientationchange', onResize);
@@ -263,6 +293,7 @@
     }
 
     A.ext.actions['tour-start'] = function () { start(false); };
+    A.ext.actions['tour-gd'] = function () { start(false, 'gd'); };
     if (needsCard(getState())) A.render();
     api.start = function () { start(false); };
     api.active = function () { return run.on; };
@@ -273,6 +304,6 @@
     });
   }
 
-  var api = { STEPS: STEPS, demoFlavor: demoFlavor, sampleDb: sampleDb, sampleFriends: sampleFriends, SAMPLE_NAMES: SAMPLE_NAMES, duration: duration, routeFor: routeFor, cleanState: cleanState, shouldAutoStart: shouldAutoStart, needsCard: needsCard, getState: getState, boot: boot, start: function () {}, active: function () { return false; } };
+  var api = { STEPS: STEPS, GD_STEPS: GD_STEPS, GEAR_STEP: GEAR_STEP, GD_DEMO: GD_DEMO, stepsFor: stepsFor, demoFlavor: demoFlavor, sampleDb: sampleDb, sampleFriends: sampleFriends, SAMPLE_NAMES: SAMPLE_NAMES, duration: duration, routeFor: routeFor, cleanState: cleanState, shouldAutoStart: shouldAutoStart, needsCard: needsCard, getState: getState, boot: boot, start: function () {}, active: function () { return false; } };
   return api;
 });

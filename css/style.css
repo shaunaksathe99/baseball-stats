@@ -777,13 +777,13 @@ html.tour-lock body{padding-bottom:min(62vh,440px)}
 /* ---------- GearDown ---------- */
 .gd-board { display: grid; grid-template-columns: 1.5rem repeat(6, minmax(0, 1fr)); gap: 4px; max-width: 400px; margin: 10px auto; align-items: center; }
 .gd-h { text-align: center; font-size: 0.72rem; font-weight: 700; color: var(--muted); }
-.gd-cell { appearance: none; aspect-ratio: 1; min-width: 0; min-height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; font: 700 1.05rem var(--body); border-radius: 8px; border: 1.5px solid var(--line2); background: var(--card2); color: var(--chalk); }
+.gd-cell { position: relative; z-index: 1; appearance: none; aspect-ratio: 1; min-width: 0; min-height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; font: 700 1.05rem var(--body); border-radius: 8px; border: 1.5px solid var(--line2); background: var(--card2); color: var(--chalk); }
 button.gd-cell { cursor: pointer; }
 button.gd-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
 .gd-cell.hit { border: 2.5px solid var(--bad); color: var(--bad); }
 .gd-cell.ball { color: var(--muted); font-size: 1.3rem; }
-.gd-cell.gear { background: var(--gold-bg); border-color: var(--gold-bg); color: var(--clay-ink); }
-.gd-cell.gear.hit { background: var(--card2); border: 2.5px solid var(--bad); color: var(--bad); }
+.gd-cell.gear { background: transparent; border-color: transparent; }
+.gd-cell.gear.hit { background: transparent; border: 2.5px solid var(--bad); color: var(--bad); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 5px #fff; font-size: 1.4rem; }
 .gd-cell.sel { border: 3px solid var(--gold); background: var(--tint); }
 .gd-legend { text-align: center; }
 .gd-key { display: inline-block; min-width: 1.4em; text-align: center; font-weight: 700; }
@@ -819,3 +819,11 @@ button.gd-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: 1
 /* GearDown artwork */
 .gd-art { display: block; width: 100%; max-width: 300px; height: auto; margin: 0 auto 12px; border-radius: 14px; }
 .door-img { width: 44px; height: 44px; border-radius: 10px; flex: none; object-fit: cover; }
+
+/* GearDown pictures: one image per piece across its squares; squares sit on top so marks stay visible. */
+.gd-pc { position: relative; z-index: 0; display: block; align-self: stretch; border-radius: 8px; background: #f5efe0; border: 2px solid var(--gold-bg); box-sizing: border-box; overflow: hidden; }
+.gd-pc img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+.gd-ball { display: block; width: 72%; height: 72%; object-fit: contain; pointer-events: none; }
+.gd-key .gd-ball { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.3em; }
+.gd-piece { display: inline-flex; align-items: center; gap: 6px; }
+.gd-picon { height: 28px; width: auto; flex: none; }
