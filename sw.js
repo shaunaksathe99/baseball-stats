@@ -1,5 +1,5 @@
 /* Network-first so updates ship immediately; cache is only the offline fallback. */
-var CACHE = 'plate450-diary-v41';
+var CACHE = 'plate450-diary-v42';
 var FILES = ['./', 'index.html', 'css/style.css', 'js/stats.js', 'js/sim.js', 'content/content.js', 'js/content.js', 'js/app.js', 'js/learn.js', 'js/brand.js', 'brand/plate450-mark.svg', 'brand/plate450-mark-dark.svg', 'brand/diary-mark.svg', 'favicon-32.png', 'js/review.js', 'js/plan.js', 'js/qr.js', 'js/matchcore.js', 'js/matchup.js', 'js/tour.js', 'js/cloud-config.js', 'js/cloud.js', 'js/usage.js', 'js/geardown.js', 'img/gd-ball.webp', 'img/gd-bat-h.webp', 'img/gd-bat-v.webp', 'img/gd-glove-h.webp', 'img/gd-glove-v.webp', 'img/gd-helmet-h.webp', 'img/gd-helmet-v.webp', 'img/geardown-board.webp', 'img/geardown-board-sm.webp', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', function (e) {
   self.skipWaiting();

@@ -839,7 +839,7 @@ button.gd-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: 1
 .gd-swb.taken { opacity: .35; cursor: not-allowed; }
 .gd-seg { display: flex; gap: 0; margin-bottom: 12px; border: 1.5px solid var(--line); border-radius: 999px; overflow: hidden; }
 .gd-segb { flex: 1; min-height: 44px; border: 0; background: transparent; color: inherit; font-weight: 700; cursor: pointer; font-size: 0.95rem; }
-.gd-segb.on { background: var(--gold-bg, rgba(239,159,39,.18)); color: var(--gold, #EF9F27); box-shadow: inset 0 -3px 0 var(--gold, #EF9F27); }
+.gd-segb.on { background: #ef9f27; color: #121210; box-shadow: none; }
 .gd-pill { min-height: 44px; padding: 6px 16px; border-radius: 999px; border: 1.5px solid var(--line); background: transparent; color: inherit; font-weight: 600; cursor: pointer; margin-right: 8px; }
 .gd-pill.on { border-color: var(--gold, #EF9F27); border-width: 3px; padding: 4.5px 14.5px; }
 .gd-clockopt { display: flex; align-items: center; gap: 8px; min-height: 44px; }
@@ -861,3 +861,11 @@ button.gd-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: 1
 @keyframes gdfall { 0% { transform: translate(0,-20px) rotate(0); opacity: 1; } 100% { transform: translate(var(--dx), 110vh) rotate(calc(var(--r) + 540deg)); opacity: .9; } }
 .gd-won.mine h3 { font-size: 1.6rem; }
 @media (prefers-reduced-motion: reduce) { .gd-go.mine, .gd-go.flash { animation: none; } .gd-confetti { display: none; } }
+.gd-dot.r0 { margin-right: 0; }
+.gd-winner { margin: 2px 0 4px; }
+.gd-tag { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #ef9f27; color: #121210; font-size: .75rem; font-weight: 800; vertical-align: 2px; }
+.gd-wincard { border-color: #ef9f27; box-shadow: 0 0 0 2px #ef9f27; }
+.gd-codein { text-transform: uppercase; letter-spacing: .12em; }
+.gd-spin { display: inline-block; width: 1em; height: 1em; margin-right: 8px; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -2px; animation: gdspin .8s linear infinite; }
+@keyframes gdspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gd-spin { animation: none; border-right-color: currentColor; opacity: .6; } }

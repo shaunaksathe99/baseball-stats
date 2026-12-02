@@ -250,6 +250,7 @@
       ui.quiet = 0;
       // A pitch landed or the turn moved: the old selection no longer means anything.
       if (!prev || prev.turn !== g.turn || prev.status !== g.status) { ui.cell = null; ui.sb = false; }
+      if (prev && prev.status === 'done' && g.status !== 'done') { ui.place = { pieces: [], active: 'bat', down: false }; ui.note = 'A rematch started. Hide your gear again.'; }
       return true;
     }
     function loadGame(code) {
@@ -286,7 +287,8 @@
     function startTick() { if (!ui.tick && ui.clockEnd && ui.game && isMyTurn(ui.game)) ui.tick = setInterval(tickClock, 250); }
     function stopPoll() { if (ui.timer) { clearTimeout(ui.timer); ui.timer = null; } }
     function pollDelay() {
-      var g = ui.game; if (!g || g.status === 'done') return 0;
+      var g = ui.game; if (!g) return 0;
+      if (g.status === 'done') return ui.quiet > 90 ? 15000 : 3000;       // a finished game still listens, so a friend's Rematch reaches this screen
       if (g.status === 'playing' && isMyTurn(g)) return 10000;     // the clock and a rain delay are the only things that can change it
       return ui.quiet > 120 ? 30000 : ui.quiet > 60 ? 10000 : ui.quiet > 30 ? 4000 : 2000;     // every 2 seconds while a game is open and active, slower when nothing happens
     }
@@ -380,12 +382,13 @@
     function hexOf(name) { var c = A.colors && A.colors[name]; return c ? c.acc : '#EF9F27'; }
     function colorName(k) { var c = A.colors && A.colors[k]; return c ? c.name : k; }
     function dot(g, seat) { var n = colorOf(g, seat); return '<span class="gd-dot" style="background:' + hexOf(n) + '" title="' + esc(colorName(n)) + '" aria-hidden="true"></span>'; }
+    function dotEnd(g, seat) { var n = colorOf(g, seat); return '<span class="gd-dot r0" style="background:' + hexOf(n) + '" title="' + esc(colorName(n)) + '" aria-hidden="true"></span>'; }
     function prefColor() { var p = null; try { p = A.player && A.player(); } catch (e) { p = null; } return p && TEAM_COLORS.indexOf(p.color) >= 0 ? p.color : ''; }
     function colorCard(g) {
       if (g.status === 'done') return '';
       var mine = colorOf(g, g.you), taken = {};
       g.players.forEach(function (p) { if (p.seat !== g.you && p.color) taken[p.color] = 1; });
-      return '<section class="card gd-colors" data-gd="colors"><details class="gd-how"><summary><span>Your color <span class="gd-dot" style="background:' + hexOf(mine) + '" aria-hidden="true"></span> <span class="muted small">' + esc(colorName(mine)) + '</span></span></summary>' +
+      return '<section class="card gd-colors" data-gd="colors"><details class="gd-how"><summary><span>Your color <span class="gd-dot" style="background:' + hexOf(mine) + '" aria-hidden="true"></span><span class="muted small">' + esc(colorName(mine)) + '</span></span></summary>' +
         '<p class="muted small">Your Pitch button turns this color when it is your turn. Pick any color a friend has not taken.</p><div class="gd-sw" role="group" aria-label="Pick your color">' +
         TEAM_COLORS.map(function (k) {
           var on = k === mine, tk = !!taken[k];
@@ -395,9 +398,11 @@
 
     function statusCard(g) {
       var tone = g.status === 'playing' ? (isMyTurn(g) ? 'mine' : '') : g.status === 'done' ? (g.winner === g.you ? 'mine' : '') : '';
-      var me = playerAt(g, g.you);
-      var h = '<section class="card gd-status ' + tone + '" data-gd="status"><p class="eyebrow">GearDown &middot; game ' + esc(g.code) + (g.size === 4 ? ' &middot; 4x4' : '') + '</p><h2>' + esc(headline(g)) + '</h2>' +
-        '<p class="muted small">You are the <b>' + esc(me ? me.pos : '') + '</b> ' + dot(g, g.you) + '. ' + (g.seats > 2 ? 'Everyone is shown only as a position.' : 'Your friend is shown only as a position.') + '</p>';
+      var me = playerAt(g, g.you), done = g.status === 'done', iWon = done && g.winner === g.you;
+      var title = done ? (iWon ? 'You won!' : esc(posAt(g, g.winner)) + ' won') : esc(headline(g));
+      var h = '<section class="card gd-status ' + tone + '" data-gd="status"><p class="eyebrow">GearDown &middot; game ' + esc(g.code) + (g.size === 4 ? ' &middot; 4x4' : '') + (done ? ' &middot; game over' : '') + '</p><h2>' + (done ? '<span aria-hidden="true">&#127942; </span>' : '') + title + '</h2>';
+      if (done) h += '<p class="gd-winner"><b>Winner:</b> ' + dot(g, g.winner) + esc(posAt(g, g.winner)) + (iWon ? ' (you)' : ' (not you)') + '</p>';
+      h += '<p class="muted small">You are the <b>' + esc(me ? me.pos : '') + '</b> ' + dotEnd(g, g.you) + '. ' + (g.seats > 2 ? 'Everyone is shown only as a position.' : 'Your friend is shown only as a position.') + '</p>';
       if (g.status === 'playing' && !isMyTurn(g) && g.turnSince) h += '<p class="hint">' + esc(rainText(g.turnSince, Date.now())) + '</p>';
       if (g.status === 'playing' && isMyTurn(g) && g.turnSince && !ui.clockEnd) h += '<p class="hint">' + esc(rainText(g.turnSince, Date.now())) + '</p>';
       return h + '</section>';
@@ -410,7 +415,7 @@
         '<input type="text" id="gd-link" class="gd-linkfield" readonly value="' + esc(link) + '" aria-label="Invite link"></section>';
       h += '<section class="card"><h3>Who is here</h3><ul class="gd-list">' + g.players.map(function (p) { return '<li>' + dot(g, p.seat) + '<b>' + esc(p.pos) + '</b>' + (p.seat === g.you ? ' <span class="muted small">(you)</span>' : '') + '</li>'; }).join('') + '</ul>' +
         '<p class="muted small">' + g.players.length + ' of ' + g.seats + ' joined. A game that is not started within 24 hours closes.' + (g.size === 4 ? ' This is a 4x4 game for 2 players.' : '') + '</p>' +
-        (host && g.players.length >= 2 ? '<button class="btn block" data-action="gd-start"' + (ui.busy ? ' disabled' : '') + '>Start with ' + g.players.length + ' players</button>' : '') +
+        (host && g.players.length >= 2 ? '<button class="btn block" data-action="gd-start"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? spin('Starting&hellip;') : 'Start with ' + g.players.length + ' players') + '</button>' : '') +
         (!host ? '<p class="muted small">The host starts the game when everyone is here.</p>' : (g.players.length < 2 ? '<p class="muted small">Waiting for at least one friend.</p>' : '')) + '</section>';
       return h;
     }
@@ -431,7 +436,7 @@
         '<div class="gd-pal">' + pal + '</div><div class="row gd-tools"><button type="button" class="btn ghost small" data-action="gd-orient" aria-pressed="' + pl.down + '">' + (pl.down ? 'Going down &#8595;' : 'Going across &#8594;') + '</button>' +
         '<button type="button" class="btn ghost small" data-action="gd-shuffle">Shuffle</button><button type="button" class="btn ghost small" data-action="gd-clear">Start over</button></div>' +
         board(function (c) { return ownCell(gearNow, null, c); }, 'gd-place', 'Your board', pl.pieces, g.size) +
-        '<button class="btn block" data-action="gd-ready"' + (done && !ui.busy ? '' : ' disabled') + ' style="margin-top:12px">' + (done ? 'Ready' : 'Place all ' + sp.length + ' pieces') + '</button></section>';
+        '<button class="btn block" data-action="gd-ready"' + (done && !ui.busy ? '' : ' disabled') + ' style="margin-top:12px">' + (ui.busy ? spin('Saving&hellip;') : done ? 'Ready' : 'Place all ' + sp.length + ' pieces') + '</button></section>';
     }
     function playView(g) {
       var me = playerAt(g, g.you), foes = opponents(g).filter(function (p) { return !p.out; }), h = '';
@@ -453,7 +458,7 @@
         var canGo = mine && !ui.busy && (sbOn ? fresh.length > 0 : ui.cell != null), left = mine && ui.clockEnd ? clockSecs() : null;
         var seatCol = mine ? g.you : g.turn;
         var label = mine ? (sbOn ? (fresh.length ? 'Throw softball at ' + esc(cellName(run[0], size)) + '&ndash;' + esc(cellName(run[run.length - 1], size)) : 'Tap a square for the softball') : (ui.cell != null ? 'Pitch at ' + esc(cellName(ui.cell, size)) : 'Tap a square to pitch')) : 'Waiting on ' + esc(posAt(g, g.turn));
-        h += '<button class="btn block gd-go ' + (mine ? 'mine' : 'wait') + (left != null && left <= FLASH_AT ? ' flash' : '') + '" style="--pc:' + hexOf(colorOf(g, seatCol)) + '" data-gd="pitchbtn" data-action="gd-pitch"' + (mine ? (canGo ? '' : ' aria-disabled="true"') : ' disabled') + '><span class="gd-gol">' + label + '</span>' + (left != null ? '<span class="gd-clk" aria-hidden="true">' + left + '</span>' : '') + '</button>';
+        h += '<button class="btn block gd-go ' + (mine ? 'mine' : 'wait') + (left != null && left <= FLASH_AT ? ' flash' : '') + '" style="--pc:' + hexOf(colorOf(g, seatCol)) + '" data-gd="pitchbtn" data-action="gd-pitch"' + (mine ? (canGo ? '' : ' aria-disabled="true"') : ' disabled') + '><span class="gd-gol">' + (ui.busy && mine ? spin('Pitching&hellip;') : label) + '</span>' + (left != null ? '<span class="gd-clk" aria-hidden="true">' + left + '</span>' : '') + '</button>';
         if (mine && ui.clockEnd) h += '<p class="hint" role="status">You have 20 seconds. If the clock runs out, your turn is skipped.</p>';
         h += '</section>';
       } else if (me && me.out) h += '<section class="card"><p class="muted">You are out. You can keep watching until the game ends.</p></section>';
@@ -469,12 +474,12 @@
     function doneView(g) {
       var win_ = g.winner === g.you, counts = {};
       g.pitches.forEach(function (p) { counts[p.from] = (counts[p.from] || 0) + 1; });
-      var h = '<section class="card gd-won' + (win_ ? ' mine' : '') + '"><h3>' + (win_ ? 'You won!' : esc(posAt(g, g.winner)) + ' wins') + '</h3><p class="muted small">All the hidden gear is shown below. Pitches thrown: ' + g.players.map(function (p) { return esc(p.pos) + ' ' + (counts[p.seat] || 0); }).join(', ') + '.</p>' +
+      var h = '<section class="card gd-won' + (win_ ? ' mine' : '') + '"><h3>' + (win_ ? '&#127942; You won!' : dot(g, g.winner) + esc(posAt(g, g.winner)) + ' won. You lost this one.') + '</h3><p class="muted small">All the hidden gear is shown below. Pitches thrown: ' + g.players.map(function (p) { return esc(p.pos) + ' ' + (counts[p.seat] || 0); }).join(', ') + '.</p>' +
         '<div class="row"><button class="btn" data-action="gd-rematch"' + (ui.busy || mode() !== 'on' ? ' disabled' : '') + '>Rematch</button><button class="btn ghost" data-action="gd-remove" data-code="' + esc(g.code) + '">Remove from my games</button></div>' +
         (mode() !== 'on' ? '<p class="hint">New games are paused right now, so a rematch is not available.</p>' : '<p class="hint">A rematch keeps the same positions. Everyone hides their gear again.</p>') + '</section>';
       g.players.forEach(function (p) {
         var gear = gearAt(p.board), mm = marksFor(g, p.seat);
-        h += '<section class="card"><h3>' + dot(g, p.seat) + esc(p.pos) + (p.seat === g.you ? ' (you)' : '') + '</h3>' + board(function (c) { return ownCell(gear, mm[c], c); }, '', p.pos + "'s gear", p.board, g.size) + '</section>';
+        h += '<section class="card' + (p.seat === g.winner ? ' gd-wincard' : '') + '"><h3>' + dot(g, p.seat) + esc(p.pos) + (p.seat === g.you ? ' (you)' : '') + (p.seat === g.winner ? ' <span class="gd-tag">&#127942; Winner</span>' : '') + '</h3>' + board(function (c) { return ownCell(gear, mm[c], c); }, '', p.pos + "'s gear", p.board, g.size) + '</section>';
       });
       return h;
     }
@@ -561,6 +566,7 @@
         '<li>When all of someone&rsquo;s gear is found, they are out. The last player left wins.</li><li>If a turn waits 2 days, it is skipped. Three skips and that player forfeits.</li></ol>' +
         '<button type="button" class="btn ghost small" data-action="tour-gd">Watch the tour</button></details></section>';
     }
+    function spin(text) { return '<span class="gd-spin" aria-hidden="true"></span><span role="status">' + text + '</span>'; }
     function hubView() {
       var v = visible(), h = back('matchup', 'Match Up');
       if (!v.entry) {
@@ -587,10 +593,10 @@
               : '<input type="hidden" name="players" value="2"><p class="muted small">The 4x4 board is for 2 players. Hide a Glove and a Helmet. Games are quick.</p>') +
             '<label class="check gd-clockopt"><input type="checkbox" name="clock"' + (ui.clock ? ' checked' : '') + '> <span>20-second turn clock</span></label>' +
             '<p class="hint">With the clock on, a player who has the game open has 20 seconds to pitch before the turn is skipped. Turn it off for younger players.</p>' +
-            '<div id="gd-ts"></div><button class="btn block" type="submit"' + (ui.busy || full ? ' disabled' : '') + '>Start a game</button>' +
+            '<div id="gd-ts"></div><button class="btn block" type="submit"' + (ui.busy || full ? ' disabled' : '') + (ui.busy ? ' aria-busy="true"' : '') + '>' + (ui.busy ? spin('Starting your game&hellip;') : 'Start a game') + '</button>' +
             (full ? '<p class="hint">You already have ' + MAX_ACTIVE + ' games going, the most one device can have. Finish or remove one first.</p>' : '') + '</form>';
         } else {
-          h += '<form data-form="gd-code" novalidate><div class="field"><label for="gd-join">Game code</label><input type="text" id="gd-join" name="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234"></div><button class="btn block" type="submit"' + (ui.busy ? ' disabled' : '') + '>Join</button></form>';
+          h += '<form data-form="gd-code" novalidate><div class="field"><label for="gd-join">Game code</label><input type="text" id="gd-join" name="code" maxlength="12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABC234" class="gd-codein"></div><button class="btn block" type="submit"' + (ui.busy ? ' disabled' : '') + (ui.busy ? ' aria-busy="true"' : '') + '>' + (ui.busy ? spin('Joining&hellip;') : 'Join') + '</button></form>';
         }
         h += '</section>';
       }
@@ -611,7 +617,7 @@
         setTimeout(function () { if (!findStore(code) && (win.location.hash || '').indexOf('#geardown/join/') === 0) joinCode(code); }, 0);
       }
       return h + errBox() + '<section class="card hero"><p class="eyebrow">GearDown</p><h2>You have been invited to a game</h2><p class="muted">Game <b>' + esc(code) + '</b>. You will be given a baseball or softball position, like Catcher. Nobody sees a name.</p><p class="muted small">' + esc(NOTE_INVITE) + '</p>' +
-        (ui.busy ? '<p class="muted" role="status">Joining&hellip;</p>' : '<button class="btn block" data-action="gd-join" data-code="' + esc(code) + '">Join the game</button>') + '</section>' + A.footer();
+        (ui.busy ? '<p class="muted" role="status">' + spin('Joining&hellip;') + '</p>' : '<button class="btn block" data-action="gd-join" data-code="' + esc(code) + '">Join the game</button>') + '</section>' + A.footer();
     }
     A.ext.views.geardown = function (p, sub) {
       sub = sub || []; var s = sub[0] || '';
@@ -678,6 +684,11 @@
         failWith(r); rerender();
       });
     }
+    if (win.document) win.document.addEventListener('input', function (e) {
+      var t = e.target; if (!t || t.id !== 'gd-join') return;
+      var v = String(t.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+      if (v !== t.value) { var p = t.selectionStart; t.value = v; try { t.setSelectionRange(Math.min(p, v.length), Math.min(p, v.length)); } catch (x) { /* ignore */ } }
+    });
     F['gd-code'] = guard(function (form) {
       var c = cleanCode((form.querySelector('input[name=code]') || {}).value);
       if (!c) { ui.err = 'That code does not look right. It has 6 letters and numbers.'; rerender(); return; }

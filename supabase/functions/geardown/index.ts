@@ -17,8 +17,8 @@ import { PIECES, POSITIONS, OPEN_MS, COLORS, CLOCK_EARLY, CLOCK_GRACE, boardSpec
 
 const env = (k: string, d = '') => Deno.env.get(k) ?? d;
 const ORIGINS = env('ALLOWED_ORIGINS', 'https://diary.plate450.com,https://plate450.com').split(',').map((s) => s.trim()).filter(Boolean);
-const MUTATE_PER_IP_HOUR = 150;   // moves one visitor can make per hour
-const CREATE_PER_IP_HOUR = 6;     // games one visitor can start per hour
+const MUTATE_PER_IP_HOUR = 400;   // moves one visitor can make per hour (several phones can share one Wi-Fi)
+const CREATE_PER_IP_HOUR = 20;    // games one visitor can start per hour
 const CREATE_ALL_PER_DAY = 300;   // games everyone can start per day
 
 function cors(origin: string | null) {
