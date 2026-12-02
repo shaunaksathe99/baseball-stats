@@ -9,11 +9,11 @@
 //   RATE_SALT          optional random text used when hashing visitor IPs for the rate limit
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided to every function automatically.
 //
-// One request = one action, sent as JSON: create, join, start, place, pitch, state, rematch.
+// One request = one action, sent as JSON: create, join, start, place, pitch, softball, color, clock, state, rematch.
 // The feature switch (table feature_flags, name "geardown") is checked on every request, so an old copy of the app cannot start a game while it is off.
 // Stored: a random device token (as a one-way hash), a baseball or softball position, the hidden gear and the pitches. No names, emails, IP addresses or text.
 
-import { PIECES, POSITIONS, OPEN_MS, CELLS, validatePlacement, nextSeat, judgePitch, sweepRain, viewFor, pickPosition, makeCode } from './core.mjs';
+import { PIECES, POSITIONS, OPEN_MS, COLORS, CLOCK_EARLY, CLOCK_GRACE, boardSpec, isCell, validatePlacement, nextSeat, judgePitch, judgeSoftball, sweepRain, clockDue, applyClock, viewFor, pickPosition, pickColor, makeCode } from './core.mjs';
 
 const env = (k: string, d = '') => Deno.env.get(k) ?? d;
 const ORIGINS = env('ALLOWED_ORIGINS', 'https://diary.plate450.com,https://plate450.com').split(',').map((s) => s.trim()).filter(Boolean);
@@ -64,13 +64,13 @@ async function insert(table: string, body: Record<string, unknown>): Promise<{ o
 }
 
 // ---- shapes between the database and the rules ----
-type Game = { id: string; code: string; seats: number; status: string; turn: number | null; winner: number | null; ver: number; moves: number; turnSince: string | null; createdAt: string; lastMoveAt: string };
-type Player = { seat: number; pos: string; ready: boolean; out: boolean; skips: number; board: { k: string; cells: number[] }[] | null; hash: string };
-type Pitch = { n: number; shooter: number; target: number; cell: number; hit: boolean; sunk: string | null };
+type Game = { id: string; code: string; size: number; clockOn: boolean; clockStart: string | null; seats: number; status: string; turn: number | null; winner: number | null; ver: number; moves: number; turnSince: string | null; createdAt: string; lastMoveAt: string };
+type Player = { seat: number; pos: string; color: string | null; softball: boolean; ready: boolean; out: boolean; skips: number; board: { k: string; cells: number[] }[] | null; hash: string };
+type Pitch = { n: number; shooter: number; target: number; cell: number; hit: boolean; sunk: string | null; sb: boolean };
 type Ctx = { game: Game; players: Player[]; pitches: Pitch[] };
 
-const toGame = (g: any): Game => ({ id: g.id, code: g.code, seats: g.seats, status: g.status, turn: g.turn, winner: g.winner, ver: g.ver, moves: g.moves, turnSince: g.turn_since, createdAt: g.created_at, lastMoveAt: g.last_move_at });
-const toPlayer = (p: any): Player => ({ seat: p.seat, pos: p.pos, ready: !!p.ready, out: !!p.out, skips: p.skips || 0, board: p.board || null, hash: p.token_hash });
+const toGame = (g: any): Game => ({ id: g.id, code: g.code, size: g.size === 4 ? 4 : 6, clockOn: g.clock_on !== false, clockStart: g.clock_start ?? null, seats: g.seats, status: g.status, turn: g.turn, winner: g.winner, ver: g.ver, moves: g.moves, turnSince: g.turn_since, createdAt: g.created_at, lastMoveAt: g.last_move_at });
+const toPlayer = (p: any): Player => ({ seat: p.seat, pos: p.pos, color: p.color ?? null, softball: !!p.softball, ready: !!p.ready, out: !!p.out, skips: p.skips || 0, board: p.board || null, hash: p.token_hash });
 
 async function load(code: string): Promise<Ctx | null> {
   const g = await rows('gd_games?code=eq.' + code + '&select=*');
@@ -82,11 +82,27 @@ async function load(code: string): Promise<Ctx | null> {
 }
 const nowIso = () => new Date().toISOString();
 
-// Rain delays are applied whenever somebody asks about the game. Returns the fresh game if anything changed.
+// Rain delays and the 20-second clock are applied whenever somebody asks about the game. Returns the fresh game if anything changed.
 async function sweep(code: string, c: Ctx): Promise<Ctx> {
   const plan = sweepRain({ status: c.game.status, turn: c.game.turn, turnSince: c.game.turnSince }, c.players, Date.now());
+  if (plan) {
+    const won = await patch('gd_games?id=eq.' + c.game.id + '&ver=eq.' + c.game.ver, { ver: c.game.ver + 1, status: plan.status, turn: plan.turn, turn_since: plan.turnSince, winner: plan.winner, clock_start: null });
+    if (won.length) {
+      for (const p of plan.players) {
+        const before = c.players.find((x) => x.seat === p.seat)!;
+        if (p.skips !== before.skips || p.out !== before.out) await patch('gd_players?game_id=eq.' + c.game.id + '&seat=eq.' + p.seat, { skips: p.skips, out: p.out });
+      }
+    }
+    c = (await load(code)) ?? c;
+  }
+  if (clockDue(c.game, Date.now(), -CLOCK_GRACE)) c = await commitClock(code, c);
+  return c;
+}
+// Skips the player whose clock ran out (the turn passes on, and it counts as one of their three skips).
+async function commitClock(code: string, c: Ctx): Promise<Ctx> {
+  const plan = applyClock({ status: c.game.status, turn: c.game.turn }, c.players, Date.now());
   if (!plan) return c;
-  const won = await patch('gd_games?id=eq.' + c.game.id + '&ver=eq.' + c.game.ver, { ver: c.game.ver + 1, status: plan.status, turn: plan.turn, turn_since: plan.turnSince, winner: plan.winner });
+  const won = await patch('gd_games?id=eq.' + c.game.id + '&ver=eq.' + c.game.ver, { ver: c.game.ver + 1, status: plan.status, turn: plan.turn, turn_since: plan.turnSince, winner: plan.winner, clock_start: null, last_move_at: nowIso() });
   if (won.length) {
     for (const p of plan.players) {
       const before = c.players.find((x) => x.seat === p.seat)!;
@@ -117,7 +133,7 @@ Deno.serve(async (req: Request) => {
   const action = typeof b.a === 'string' ? b.a : '';
   const token = typeof b.token === 'string' && /^[0-9a-f]{32,64}$/.test(b.token) ? b.token : '';
   const code = typeof b.code === 'string' && /^[A-HJKMNP-TV-Z2-9]{6}$/.test(b.code) ? b.code : '';
-  if (!['create', 'join', 'start', 'place', 'pitch', 'state', 'rematch'].includes(action) || !token) return fail(400, 'request', origin);
+  if (!['create', 'join', 'start', 'place', 'pitch', 'softball', 'color', 'clock', 'state', 'rematch'].includes(action) || !token) return fail(400, 'request', origin);
   if (action !== 'create' && !code) return fail(400, 'code', origin);
   const hash = await sha(token);
 
@@ -141,7 +157,10 @@ Deno.serve(async (req: Request) => {
     if (action === 'create') {
       if (!newGameOk) return fail(503, 'off', origin);
       const players = Number(b.players);
-      if (!Number.isInteger(players) || players < 2 || players > 4) return fail(400, 'players', origin);
+      const size = b.size === undefined ? 6 : Number(b.size), spec = boardSpec(size);
+      if (!spec) return fail(400, 'request', origin);
+      if (!Number.isInteger(players) || players < 2 || players > spec.seatsMax) return fail(400, 'players', origin);
+      const clockOn = b.clock !== false;
       const secret = env('TURNSTILE_SECRET');
       if (secret) {
         const ts = typeof b.ts === 'string' ? b.ts.slice(0, 2100) : '';
@@ -158,11 +177,11 @@ Deno.serve(async (req: Request) => {
       db('rpc/gd_purge', { method: 'POST', body: '{}' }).catch(() => {});   // housekeeping; the daily job also does this
       for (let i = 0; i < 6; i++) {
         const c = makeCode(rand);
-        const g = await insert('gd_games', { code: c, seats: players, status: 'open' });
+        const g = await insert('gd_games', { code: c, seats: players, status: 'open', size, clock_on: clockOn });
         if (!g.ok) { if (g.status === 409) continue; throw new Error('create game ' + g.status); }
         const game = toGame(g.row);
         const pos = pickPosition([], rand)!;
-        const p = await insert('gd_players', { game_id: game.id, seat: 0, token_hash: hash, pos });
+        const p = await insert('gd_players', { game_id: game.id, seat: 0, token_hash: hash, pos, color: pickColor([], b.color) });
         if (!p.ok) throw new Error('create player ' + p.status);
         const ctx = await load(c);
         return reply(200, { ok: true, game: publicView(ctx!, 0) }, origin);
@@ -184,7 +203,7 @@ Deno.serve(async (req: Request) => {
       const free = [0, 1, 2, 3].filter((s) => !ctx!.players.some((p) => p.seat === s))[0];
       const pos = pickPosition(ctx.players.map((p) => p.pos), rand);
       if (free === undefined || !pos) return fail(409, 'full', origin);
-      const ins = await insert('gd_players', { game_id: ctx.game.id, seat: free, token_hash: hash, pos });
+      const ins = await insert('gd_players', { game_id: ctx.game.id, seat: free, token_hash: hash, pos, color: pickColor(ctx.players.map((p) => p.color ?? ''), b.color) });
       if (!ins.ok) return fail(409, 'busy', origin);
       const full = ctx.players.length + 1 >= ctx.game.seats;
       await patch('gd_games?id=eq.' + ctx.game.id, { ver: ctx.game.ver + 1, status: full ? 'placing' : 'open', last_move_at: nowIso() });
@@ -196,10 +215,37 @@ Deno.serve(async (req: Request) => {
 
     if (action === 'state') {
       const since = Number(b.since);
+      // The 20-second clock starts when the player whose turn it is has the game open (live), not before.
+      if (b.live === true && ctx.game.status === 'playing' && ctx.game.turn === seat && ctx.game.clockOn && !ctx.game.clockStart) {
+        const st = await patch('gd_games?id=eq.' + ctx.game.id + '&clock_start=is.null', { clock_start: nowIso() });
+        if (st.length) ctx = (await load(code))!;
+      }
       const rainDue = ctx.game.status === 'playing' && ctx.game.turnSince && Date.now() - new Date(ctx.game.turnSince).getTime() >= 48 * 3600_000;
-      if (Number.isInteger(since) && since === ctx.game.ver && !rainDue) return reply(200, { ok: true, changed: false, ver: ctx.game.ver }, origin);
+      const clockLate = clockDue(ctx.game, Date.now(), -CLOCK_GRACE);
+      const clockNew = ctx.game.clockStart && b.live === true && ctx.game.turn === seat && b.clk !== true;   // hand a player the clock the first time they ask
+      if (Number.isInteger(since) && since === ctx.game.ver && !rainDue && !clockLate && !clockNew) return reply(200, { ok: true, changed: false, ver: ctx.game.ver }, origin);
       ctx = await sweep(code, ctx);
       return reply(200, { ok: true, changed: true, game: publicView(ctx, seatOf(ctx, hash)) }, origin);
+    }
+
+    if (action === 'clock') {
+      // Any player in the game may report that the clock has run out; the referee checks the time itself.
+      if (ctx.game.status !== 'playing') return reply(409, { ok: false, error: 'notplaying', game: publicView(ctx, seat) }, origin);
+      if (!clockDue(ctx.game, Date.now(), CLOCK_EARLY)) return reply(409, { ok: false, error: 'early', game: publicView(ctx, seat) }, origin);
+      ctx = await commitClock(code, ctx);
+      return reply(200, { ok: true, game: publicView(ctx, seatOf(ctx, hash)) }, origin);
+    }
+
+    if (action === 'color') {
+      if (ctx.game.status === 'done') return fail(409, 'state', origin);
+      const want = typeof b.color === 'string' ? b.color : '';
+      if (!COLORS.includes(want)) return fail(400, 'request', origin);
+      if (ctx.players.some((p) => p.seat !== seat && p.color === want)) return reply(409, { ok: false, error: 'colortaken', game: publicView(ctx, seat) }, origin);
+      try { await patch('gd_players?game_id=eq.' + ctx.game.id + '&seat=eq.' + seat, { color: want }); }
+      catch { return reply(409, { ok: false, error: 'colortaken', game: publicView((await load(code))!, seat) }, origin); }
+      await patch('gd_games?id=eq.' + ctx.game.id, { ver: ctx.game.ver + 1 });
+      ctx = (await load(code))!;
+      return reply(200, { ok: true, game: publicView(ctx, seat) }, origin);
     }
 
     if (action === 'start') {
@@ -215,14 +261,14 @@ Deno.serve(async (req: Request) => {
       if (ctx.game.status !== 'placing') return fail(409, 'state', origin);
       const me = ctx.players.find((p) => p.seat === seat)!;
       if (me.ready) return fail(409, 'ready', origin);
-      const v = validatePlacement(b.pieces);
+      const v = validatePlacement(b.pieces, ctx.game.size);
       if (!v.ok) return fail(400, 'placement', origin);
       const did = await patch('gd_players?game_id=eq.' + ctx.game.id + '&seat=eq.' + seat + '&ready=eq.false', { board: v.board, ready: true });
       if (!did.length) return fail(409, 'ready', origin);
       ctx = (await load(code))!;
       if (ctx.game.status === 'placing' && ctx.players.length === ctx.game.seats && ctx.players.every((p) => p.ready)) {
         const first = ctx.players[Math.floor(rand() * ctx.players.length)].seat;
-        await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, { ver: ctx.game.ver + 1, status: 'playing', turn: first, turn_since: nowIso(), last_move_at: nowIso() });
+        await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, { ver: ctx.game.ver + 1, status: 'playing', turn: first, turn_since: nowIso(), clock_start: null, last_move_at: nowIso() });
       } else {
         await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, { ver: ctx.game.ver + 1, last_move_at: nowIso() });
       }
@@ -233,8 +279,8 @@ Deno.serve(async (req: Request) => {
     if (action === 'pitch') {
       ctx = await sweep(code, ctx);
       const target = Number(b.target), cell = Number(b.cell);
-      if (!Number.isInteger(target) || !Number.isInteger(cell) || cell < 0 || cell >= CELLS) return fail(400, 'request', origin);
-      const j = judgePitch({ status: ctx.game.status, turn: ctx.game.turn }, ctx.players, ctx.pitches, seat, target, cell);
+      if (!Number.isInteger(target) || !Number.isInteger(cell) || !isCell(cell, ctx.game.size)) return fail(400, 'request', origin);
+      const j = judgePitch({ status: ctx.game.status, turn: ctx.game.turn, size: ctx.game.size }, ctx.players, ctx.pitches, seat, target, cell);
       if ('error' in j && j.error) {
         // The board may simply have moved on (a rain delay, or the other phone): hand back the fresh state with the refusal.
         return reply(409, { ok: false, error: j.error, game: publicView(ctx, seat) }, origin);
@@ -242,7 +288,7 @@ Deno.serve(async (req: Request) => {
       const n = ctx.game.moves + 1;
       const won = await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, {
         ver: ctx.game.ver + 1, moves: n, status: j.done ? 'done' : 'playing', turn: j.done ? null : j.nextTurn,
-        turn_since: j.done ? null : nowIso(), winner: j.winner, last_move_at: nowIso(),
+        turn_since: j.done ? null : nowIso(), clock_start: null, winner: j.winner, last_move_at: nowIso(),
       });
       if (!won.length) return fail(409, 'busy', origin);
       const ins = await insert('gd_pitches', { game_id: ctx.game.id, n, shooter: seat, target, cell, hit: j.hit, sunk: j.sunk });
@@ -252,13 +298,36 @@ Deno.serve(async (req: Request) => {
       return reply(200, { ok: true, result: { hit: j.hit, sunk: j.sunk, out: j.targetOut, done: j.done }, game: publicView(ctx, seat) }, origin);
     }
 
+    if (action === 'softball') {
+      ctx = await sweep(code, ctx);
+      const target = Number(b.target), cells = Array.isArray(b.cells) ? b.cells.map(Number) : [];
+      if (!Number.isInteger(target) || cells.length > 8) return fail(400, 'request', origin);
+      const j = judgeSoftball({ status: ctx.game.status, turn: ctx.game.turn, size: ctx.game.size }, ctx.players, ctx.pitches, seat, target, cells);
+      if ('error' in j && j.error) return reply(409, { ok: false, error: j.error, game: publicView(ctx, seat) }, origin);
+      const first = ctx.game.moves + 1, last = ctx.game.moves + j.results!.length;
+      const won = await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, {
+        ver: ctx.game.ver + 1, moves: last, status: j.done ? 'done' : 'playing', turn: j.done ? null : j.nextTurn,
+        turn_since: j.done ? null : nowIso(), clock_start: null, winner: j.winner, last_move_at: nowIso(),
+      });
+      if (!won.length) return fail(409, 'busy', origin);
+      let n = first;
+      for (const r of j.results!) {
+        const ins = await insert('gd_pitches', { game_id: ctx.game.id, n: n++, shooter: seat, target, cell: r.cell, hit: r.hit, sunk: r.sunk, sb: true });
+        if (!ins.ok) throw new Error('save pitch ' + ins.status);
+      }
+      await patch('gd_players?game_id=eq.' + ctx.game.id + '&seat=eq.' + seat, { softball: true });
+      if (j.targetOut) await patch('gd_players?game_id=eq.' + ctx.game.id + '&seat=eq.' + target, { out: true });
+      ctx = (await load(code))!;
+      return reply(200, { ok: true, result: { softball: true, hits: j.results!.filter((r) => r.hit).length, thrown: j.results!.length, sunk: j.results!.filter((r) => r.sunk).map((r) => r.sunk), out: j.targetOut, done: j.done }, game: publicView(ctx, seat) }, origin);
+    }
+
     if (action === 'rematch') {
       if (!newGameOk) return fail(503, 'off', origin);
       if (ctx.game.status !== 'done') return fail(409, 'state', origin);
-      const won = await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, { ver: ctx.game.ver + 1, status: 'placing', turn: null, winner: null, moves: 0, turn_since: null, last_move_at: nowIso() });
+      const won = await patch('gd_games?id=eq.' + ctx.game.id + '&ver=eq.' + ctx.game.ver, { ver: ctx.game.ver + 1, status: 'placing', turn: null, winner: null, moves: 0, turn_since: null, clock_start: null, last_move_at: nowIso() });
       if (!won.length) return fail(409, 'busy', origin);
       await db('gd_pitches?game_id=eq.' + ctx.game.id, { method: 'DELETE' });
-      await patch('gd_players?game_id=eq.' + ctx.game.id, { board: null, ready: false, out: false, skips: 0 });
+      await patch('gd_players?game_id=eq.' + ctx.game.id, { board: null, ready: false, out: false, skips: 0, softball: false });
       ctx = (await load(code))!;
       return reply(200, { ok: true, game: publicView(ctx, seat) }, origin);
     }

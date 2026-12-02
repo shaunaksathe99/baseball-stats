@@ -38,7 +38,7 @@ grant execute on function public.founder_set_flag(text, text) to authenticated;
 create table if not exists public.gd_games (
   id uuid primary key default gen_random_uuid(),
   code text not null unique check (code ~ '^[A-HJKMNP-TV-Z2-9]{6}$'),
-  size smallint not null default 6 check (size = 6),            -- Rookie 6x6 only; relax this check if a bigger board is ever added
+  size smallint not null default 6 check (size in (4, 6)),       -- 6x6 (2 to 4 players) or 4x4 (2 players only)
   seats smallint not null check (seats between 2 and 4),
   status text not null default 'open' check (status in ('open', 'placing', 'playing', 'done')),
   turn smallint,
@@ -46,6 +46,8 @@ create table if not exists public.gd_games (
   ver integer not null default 1,                                -- bumped on every change; stops two writes colliding
   moves integer not null default 0,
   turn_since timestamptz,                                        -- when the current turn began (for rain delays)
+  clock_on boolean not null default true,                        -- the 20-second turn clock (the host can switch it off)
+  clock_start timestamptz,                                       -- when the player whose turn it is opened the game; null until then
   created_at timestamptz not null default now(),
   last_move_at timestamptz not null default now()
 );
@@ -58,6 +60,8 @@ create table if not exists public.gd_players (
   ready boolean not null default false,
   out boolean not null default false,
   skips smallint not null default 0,
+  color text check (color in ('gold','red','blue','green','purple','teal','silver')),   -- a team color; tells the pitcher whose turn it is, not an identity
+  softball boolean not null default false,                       -- the once-a-game softball bonus has been used
   primary key (game_id, seat),
   unique (game_id, pos),
   unique (game_id, token_hash)
@@ -70,8 +74,22 @@ create table if not exists public.gd_pitches (
   cell smallint not null check (cell between 0 and 35),
   hit boolean not null,
   sunk text,
+  sb boolean not null default false,                             -- thrown as part of a softball bonus
   primary key (game_id, n)
 );
+-- ---------- 2b. Upgrade for a project that already ran an earlier copy of this file (safe to run again) ----------
+alter table public.gd_games drop constraint if exists gd_games_size_check;
+alter table public.gd_games add constraint gd_games_size_check check (size in (4, 6));
+alter table public.gd_games add column if not exists clock_on boolean not null default true;
+alter table public.gd_games add column if not exists clock_start timestamptz;
+alter table public.gd_players add column if not exists color text;
+alter table public.gd_players drop constraint if exists gd_players_color_check;
+alter table public.gd_players add constraint gd_players_color_check check (color in ('gold','red','blue','green','purple','teal','silver'));
+alter table public.gd_players add column if not exists softball boolean not null default false;
+alter table public.gd_pitches add column if not exists sb boolean not null default false;
+-- No two players in a game share a color.
+create unique index if not exists gd_players_color_unique on public.gd_players (game_id, color) where color is not null;
+
 -- A hashed rate limit, like the one for listing requests. Only a one-way hash of the visitor's IP; rows older than two days are deleted.
 create table if not exists public.gd_rate (
   id bigint generated always as identity primary key,

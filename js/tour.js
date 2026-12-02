@@ -31,9 +31,9 @@
   /* The separate GearDown tour. Every step shows the same example game screen (see demoView in geardown.js); nothing is started or sent. */
   var GD_STEPS = [
     { title: 'Welcome to GearDown', text: 'Find your friends’ hidden gear before they find yours. Here is how a game works. This is an example, so nothing is started.', route: 'geardown/tour', sel: ['[data-gd="status"]'] },
-    { title: 'Hide your gear', text: 'Everyone hides a Bat (3 squares), a Glove (2) and a Helmet (2) on their own board, across or down. Nobody else can see it.', route: 'geardown/tour', sel: ['[data-gd="hide"]'] },
+    { title: 'Hide your gear', text: 'Everyone hides a Bat (3 squares), a Glove (2) and a Helmet (2) on their own board, across or down. A 4x4 game for two uses just the Glove and Helmet. Nobody else can see it.', route: 'geardown/tour', sel: ['[data-gd="hide"]'] },
     { title: 'Take turns', text: 'When it says Your turn, you pitch. Turns go around the table, and everyone is shown only as a position, like Catcher or Shortstop.', route: 'geardown/tour', sel: ['[data-gd="status"]'] },
-    { title: 'Pitch at a friend', text: 'Pick a friend, tap a square on their board, then tap Pitch. You get one pitch a turn, even after a strike.', route: 'geardown/tour', sel: ['[data-gd="pitchbtn"]', '[data-gd="pitch"]'] },
+    { title: 'Pitch at a friend', text: 'Pick a friend, tap a square on their board, then tap Pitch. The button turns your color on your turn and counts down 20 seconds. You get one pitch a turn. Once a game you can throw a softball instead: a run of squares in one turn.', route: 'geardown/tour', sel: ['[data-gd="pitchbtn"]', '[data-gd="pitch"]'] },
     { title: 'Strike or ball', text: 'A red X is a strike: you hit some gear. A baseball is a ball: that square is empty. Everyone in the game sees every pitch.', route: 'geardown/tour', sel: ['[data-gd="pitch"] .gd-board', '[data-gd="pitch"]'] },
     { title: 'Your own board', text: 'Your board shows what friends have found. When all of a player’s gear is found, they are out.', route: 'geardown/tour', sel: ['[data-gd="gear"]'] },
     { title: 'Last one in wins', text: 'Keep pitching until only one player is left. That player wins, and everyone’s gear is shown at the end.', route: 'geardown/tour', sel: ['[data-gd="status"]'] },

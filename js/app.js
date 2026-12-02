@@ -1997,7 +1997,7 @@
       db.terms = { v: TERMS_V, at: today() };
       if (ext.signedIn && ext.signedIn()) db.cons = { v: TERMS_V, at: today() };   // an account holder's agreement is recorded with the account on the next sync
       ui.flash = 'Thank you. You agreed to version ' + TERMS_V + ' on ' + today() + '.';
-      save(); go('home'); render();
+      save(); render();     // stay where you were (an invite link, a game) instead of dropping to Home
     },
     idol: (f) => {
       const p = player(), el = f.elements; if (!p) return;
