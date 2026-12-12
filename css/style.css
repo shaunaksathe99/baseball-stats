@@ -869,3 +869,22 @@ button.gd-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: 1
 .gd-spin { display: inline-block; width: 1em; height: 1em; margin-right: 8px; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -2px; animation: gdspin .8s linear infinite; }
 @keyframes gdspin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .gd-spin { animation: none; border-right-color: currentColor; opacity: .6; } }
+
+/* ---------- first-run: lock icons, hint strip, tour step 2 ---------- */
+.tabs { flex-wrap: wrap; }
+.tabs a { position: relative; }
+.tabs a.card-hint { flex: 0 0 100%; max-width: none; flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; min-height: 0; padding: 9px 16px; background: #EF9F27; color: #412402; font-size: 0.9rem; font-weight: 700; text-align: left; }
+.tabs a.card-hint[hidden] { display: none; }
+.tabs a.card-hint:active { filter: brightness(0.95); }
+.tabs .tablock { display: none; position: absolute; top: 5px; left: calc(50% + 6px); width: 15px; height: 15px; padding: 1px; border-radius: 50%; background: var(--navbg); stroke: currentColor; stroke-width: 2.4; fill: none; }
+.tabs a.needs-card .tablock { display: block; }
+.tabs a.needs-card { opacity: 0.8; }
+html.needs-card.has-hint body { padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
+.card.hero.need { border: 2px solid #EF9F27; }
+.tour-badge { display: inline-block; background: #EF9F27; color: #412402; font-weight: 800; font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 9px; border-radius: 999px; margin-right: 8px; }
+.tour-card p b { font-weight: 800; }
+.tour-sub { display: block; margin-top: 8px; font-size: 0.92rem; color: var(--muted); }
+.tour-cta { margin: 10px 0 0; }
+.tour-cta .tour-b { width: 100%; min-height: 48px; font-size: 1.05rem; }
+.tour-cta .tour-b.go { background: #EF9F27; border-color: #EF9F27; color: #412402; }
+.tour-meta > span:first-child { white-space: nowrap; }

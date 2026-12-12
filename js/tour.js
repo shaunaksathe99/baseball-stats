@@ -13,7 +13,7 @@
   /* route: where the step lives. routeNo: where to go when no player exists yet. sel: first selector found is spotlighted. */
   var STEPS = [
     { title: 'Welcome to Plate 450 Diary', text: 'Your free baseball and softball stat diary. Track your games, see yourself grow, and have fun.', route: 'home', sel: ['.top .brand'] },
-    { title: 'Create your player card', text: 'Make a card for each ballplayer in the family. Just a name or nickname. No birthday or sign-up needed.', route: 'home', sel: ['[data-tour="player"]'] },
+    { title: 'Create your player card first', text: 'Make the player card first. You need it to save games (Log), see stats (Career) and set goals (Goals). Until you do, those tabs will ask you to make one.', lead: 'Make the player card first.', sub: 'Takes about 20 seconds. A name or nickname is all you need. No birthday or sign-up.', badge: 'Start here', cta: 'Create my card', titleHas: 'Your player card', textHas: 'Your card is what opens up Log, Career and Goals. You can add another card for a sibling or teammate any time.', ms: 30000, route: 'home', sel: ['[data-tour="player"]'] },
     { title: 'Log stats from the dugout', text: 'Log hitting, pitching and fielding stats during the game, right from the dugout, or after it. Type a number or use the arrows.', route: 'log', need: 'games', sel: ['.steppers', TAB('log')] },
     { title: 'See your career', text: 'Every saved game adds up here. Watch your averages and totals grow.', route: 'career', need: 'games', sel: ['.tiles', TAB('career')] },
     { title: 'Share your card', text: 'Share a beautiful picture of your card with family and friends. You choose what gets shared, and when.', route: 'career', need: 'games', sel: ['[data-tour="share"]', TAB('career')] },
@@ -52,6 +52,7 @@
   /* How long a step stays up: slow enough for young readers (about 2 words a second plus time to look). */
   function duration(i, pace, steps) {
     var s = (steps || STEPS)[i]; if (!s) return 0;
+    if (s.ms) return Math.round(s.ms * (pace === 1.5 ? 1.5 : 1));
     var words = String(s.text).split(/\s+/).filter(Boolean).length;
     return Math.round(Math.max(7000, words * 450 + 2500) * (pace === 1.5 ? 1.5 : 1));
   }
@@ -137,6 +138,7 @@
         '<div class="tour-card" id="t-card" data-pos="bottom">' +
         '<div class="tour-meta"><span id="t-step"></span><span id="t-next"></span></div>' +
         '<h2 id="t-title" tabindex="-1"></h2><p id="t-desc" aria-live="polite"></p>' +
+        '<div class="tour-cta" id="t-cta" hidden><button type="button" class="tour-b go" data-t="card"></button></div>' +
         '<div class="tour-bar" aria-hidden="true"><span id="t-bar"></span></div><div class="tour-dots" id="t-dots" aria-hidden="true"></div>' +
         '<div class="tour-ctl" id="t-ctl"><button type="button" class="tour-b alt" data-t="back" aria-label="Back one step">&lsaquo; Back</button><button type="button" class="tour-b" id="t-pause" data-t="pause" aria-label="Pause tour">Pause</button><button type="button" class="tour-b" id="t-nextb" data-t="next" aria-label="Next step">Next &rsaquo;</button></div>' +
         '<div class="tour-ctl two" id="t-fin" hidden><button type="button" class="tour-b go" data-t="replay">Replay tour</button><button type="button" class="tour-b alt" data-t="close">Close</button></div>' +
@@ -153,6 +155,7 @@
       if (t === 'back') { if (!run.done) go(run.i - 1); }
       else if (t === 'next') go(run.i + 1);
       else if (t === 'pause') setPlay(!run.playing);
+      else if (t === 'card') { end('card'); if (win.location.hash !== '#home') win.location.hash = 'home'; setTimeout(function () { var f = doc.getElementById('pf-name'); if (f) { try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ } f.focus(); } }, 350); }
       else if (t === 'restart' || t === 'replay') start(true);
       else if (t === 'skip') end('skipped');
       else if (t === 'close') end('done');
@@ -201,7 +204,15 @@
       var s = run.steps[run.i];
       var st = $('t-step'); st.textContent = 'Step ' + (run.i + 1) + ' of ' + run.steps.length;
       if (run.fl) { var ex = doc.createElement('span'); ex.className = 'tour-ex'; ex.textContent = 'Example'; st.appendChild(doc.createTextNode(' ')); st.appendChild(ex); }
-      $('t-title').textContent = s.title; $('t-desc').textContent = s.text;
+      var has = hasPlayer(), first = !!(s.cta && !has);
+      var ttl = has && s.titleHas ? s.titleHas : s.title, txt = has && s.textHas ? s.textHas : s.text, dsc = $('t-desc');
+      if (first) { var bd = doc.createElement('span'); bd.className = 'tour-badge'; bd.textContent = s.badge || 'Start here'; st.insertBefore(bd, st.firstChild); }
+      $('t-title').textContent = ttl; dsc.textContent = '';
+      if (first && s.lead && txt.indexOf(s.lead) === 0) {
+        var lb = doc.createElement('b'); lb.textContent = s.lead; dsc.appendChild(lb); dsc.appendChild(doc.createTextNode(txt.slice(s.lead.length)));
+      } else dsc.textContent = txt;
+      if (first && s.sub) { var sb = doc.createElement('span'); sb.className = 'tour-sub'; sb.textContent = s.sub; dsc.appendChild(sb); }
+      var cta = $('t-cta'); cta.hidden = !first; if (first) cta.firstChild.textContent = s.cta;
       var dots = $('t-dots').children;
       for (var k = 0; k < dots.length; k++) dots[k].className = k < run.i ? 'seen' : k === run.i ? 'now' : '';
       $('t-nextb').innerHTML = run.i === run.steps.length - 1 ? 'Finish &rsaquo;' : 'Next &rsaquo;';

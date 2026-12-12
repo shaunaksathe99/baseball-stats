@@ -660,7 +660,33 @@
     document.querySelectorAll('.tabs a').forEach((a) => {
       if (a.dataset.tab === (tab === 'print' ? 'log' : tab === 'terms' || tab === 'studio' ? 'about' : tab === 'iq' ? 'learn' : tab === 'plan' || tab === 'matchup' || tab === 'geardown' ? 'career' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
+    cardGate(tab, p);
     renderBanner();
+  }
+  /* First-run help: until a player card exists, Log, Career and Goals show a lock, and a tappable strip above the tabs says what to do. */
+  const GATED = { log: 'Log', career: 'Career', goals: 'Goals' };
+  const LOCK_ICO = '<svg class="tablock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  function focusNameSoon() { setTimeout(() => { const f = document.getElementById('pf-name'); if (f) { try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ } f.focus(); } }, 200); }
+  function cardGate(tab, p) {
+    const nav = document.querySelector('.tabs'); if (!nav) return;
+    const need = !p;
+    document.documentElement.classList.toggle('needs-card', need);
+    nav.querySelectorAll('a[data-tab]').forEach((a) => {
+      const name = GATED[a.dataset.tab]; if (!name) return;
+      a.classList.toggle('needs-card', need);
+      if (need) { if (!a.querySelector('.tablock')) a.insertAdjacentHTML('beforeend', LOCK_ICO); a.setAttribute('aria-label', name + '. Create a player card to unlock.'); }
+      else a.removeAttribute('aria-label');
+    });
+    let h = nav.querySelector('.card-hint');
+    if (!h) {
+      h = document.createElement('a'); h.className = 'card-hint'; h.href = '#home'; h.hidden = true;
+      h.innerHTML = '<span>Create a card to unlock Log, Career, Goals</span><span aria-hidden="true">&rarr;</span>';
+      h.addEventListener('click', () => { if ((location.hash || '#home') === '#home') focusNameSoon(); else setTimeout(focusNameSoon, 0); });
+      nav.insertBefore(h, nav.firstChild);
+    }
+    const show = need && !GATED[tab] && tab !== 'card' && tab !== 'terms' && tab !== 'studio';
+    h.hidden = !show;
+    document.documentElement.classList.toggle('has-hint', show);
   }
 
   /* ---------- views: shared pieces ---------- */
@@ -711,9 +737,9 @@
   const SHARE_ICO = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="16" cy="8" r="5"/><path d="M13.3 5.6c1 .6 1.5 1.5 1.6 2.6M18.7 10.4c-1-.6-1.5-1.5-1.6-2.6"/><path d="M3 12.5l5-1.6M4 17l5.5-2.4M7 21l4.5-3"/></svg>';
   function viewNeedPlayer(tab) {
     const T = {
-      log: ['✍️', 'Log your first game', 'Create your player card first. Then you can log batting, pitching and fielding after every game.'],
-      career: ['📊', 'See your career stats', 'Create your player card first. Your totals, season tables and trend charts appear here once you have logged a game.'],
-      goals: ['🎯', 'Set goals and earn badges', 'Create your player card first. Then you can set goals and unlock badges as your numbers grow.']
+      log: ['✍️', 'Create a card to start logging', 'Log needs a player card to save games. Then you can log batting, pitching and fielding after every game.'],
+      career: ['📊', 'Create a card to see your stats', 'Career needs a player card. Your totals, season tables and trend charts appear here once you have logged a game.'],
+      goals: ['🎯', 'Create a card to set goals', 'Goals needs a player card. Then you can set goals and unlock badges as your numbers grow.']
     }[tab];
     ui.wantTab = tab;
     return '<section class="card hero need"><p class="eyebrow">Step 1 of 2 &middot; Free and private</p>' +
